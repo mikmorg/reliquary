@@ -180,6 +180,63 @@ After the first agreement:
 
 Underneath: a small background service that starts at sign-in, with a tray icon, on Windows and Linux. It uses the operating system's file-change notices plus the scheduled full pass, because notices can be missed (network drives, sleep, limits on Linux). Uploads are resumable, a few at a time, and slow down or pause on battery or a metered connection.
 
+## Everyday: tray, notices and problems
+
+Proposed design, not yet reviewed by the owner.
+
+### The tray icon
+
+Closing the window does not stop the app. The first time the window is closed, one note points at the tray: "Reliquary keeps working down here."
+
+The icon has four states and no more:
+
+| State | Meaning | What hovering shows |
+|---|---|---|
+| Plain | Everything is safe | "Everything is safe at home" |
+| Moving | Sending | "Sending 120 of 559" |
+| Dot | Waiting for the person | "6 new items are waiting for your OK" |
+| Warning | Something has been wrong for a while | "Can't reach the family archive. Nothing is lost." |
+
+A click opens the window. The menu is short:
+
+- Open Reliquary
+- One status line, the same words as above
+- Pause for an hour · Pause until tomorrow (or Resume)
+- Look for new photos now
+
+There is no "Quit". A relative who quits would silently stop being protected; pausing ends by itself.
+
+### Notices
+
+Windows notifications, never more than one a day, never at night. Five kinds:
+
+1. **Waiting:** "6 new items in Pictures are waiting for your OK."
+2. **Finished:** "559 items from Pictures are safe at home." Once per accepted report.
+3. **Weekly summary**, only for folders set to add without asking: "This week, 42 photos were added."
+4. **Every two to three months:** new collections found, and how many items are held back.
+5. **A problem that has lasted** (see below).
+
+Email is kept for one case the app cannot report itself: the computer has not been in touch for a long time.
+
+### Problems
+
+Every problem message says three things: what happened, whether anything is lost, and what to do (usually nothing). A problem the person cannot fix goes to the organiser, not to the person.
+
+| Situation | What the person sees | What they must do |
+|---|---|---|
+| Cannot reach the home server | Nothing for the first day. Then: "Can't reach the family archive since Tuesday. Nothing is lost. It keeps trying." | Nothing |
+| A watched folder is missing (drive unplugged) | On the folder's line: "Not connected. Plug in drive D: and it carries on." | Plug it in, or choose "Stop watching" |
+| Some files could not be read | In the report: "Could not be read: 3", with names and the reason ("open in another program") | Usually nothing; it tries again |
+| iCloud has not downloaded some photos yet | "Waiting for iCloud to download 240 photos." | Nothing |
+| On battery or a metered connection | "Paused while on battery." | Nothing |
+| The home archive is full | "The family archive is full. [Organiser] has been told." | Nothing |
+| The computer was disconnected by the organiser | "This computer is no longer connected to the family archive. Ask [organiser] for a new invitation." | Ask the organiser |
+| An update failed | Nothing. It retries; after a week the organiser is told. | Nothing |
+
+### On each folder's line
+
+Behind one "More" button: see the report · open up to the whole family (or ask to make it personal again) · stop watching. "Stop watching" says plainly that everything already safe at home stays there.
+
 ## Phone photos, collected by the computer
 
 Most relatives' phones already copy their photos to iCloud or Google Photos. The desktop app can collect from there. Every route below feeds the same report and agreement as a watched folder, and none needs a developer account or a fee. Facts were checked on 2026-12-22 unless marked.
@@ -289,6 +346,9 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
+- **Everyday design:** review the tray, notices and problems section; in particular, no "Quit" in the tray menu.
+- **Findings list:** three buttons per collection as drawn, or a plain yes/no with the suggested sharing level stated and changeable.
+- **Wording of "Left out":** consider "Skipped by the app", so it is not confused with "Held back by you".
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
