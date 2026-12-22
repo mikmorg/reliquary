@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **Read `docs/BRIEF.md` first.** On 2026-12-22 the owner set aside the design described below (cloud staging on Cloudflare, client-side encryption of everything, a custom client) and narrowed the project to a Dropbox-like way for relatives to put shared family photos, videos and files onto the homelab, assembled from existing tools where possible. Where this file, the ADRs or `docs/research/` conflict with the brief, the brief wins. The sections below are kept for history until a new design is agreed.
+
 ## Project status
 
 Reliquary is in the research & design phase. There is no source code, build system, or test suite yet. When scaffolding is added, replace this section with the real build / lint / test commands (including how to run a single test).

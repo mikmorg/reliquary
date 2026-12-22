@@ -47,6 +47,14 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - Off-site copy: cloud object storage, handled by the owner separately.
 - The owner's own archival tools (tapectl, lcsas) are to stay separate from this project.
 
-## Still to confirm
+## Further answers (same interview)
 
-See the interview in the session; open points are listed at the end of the conversation turn that created this file.
+- **Content:** mostly photos and videos, with some other files (scans, letters, family documents).
+- **Viewing:** a photo gallery is wanted later; getting things safely in comes first, with simple browsing to start.
+- **App identity:** relatives may install existing, differently named apps (for example Immich or Nextcloud). A Reliquary-branded app is not required.
+- **How things get in on a computer:** the owner asked for a recommendation suited to very non-technical users. Not yet decided.
+
+## Still open
+
+- Which existing tools to assemble, and what small pieces need writing.
+- How things get in on computers and phones (see above).
