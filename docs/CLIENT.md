@@ -87,6 +87,46 @@ The owner asked that the review let a person withhold particular files indefinit
 - A held-back item is recorded by its content as well as its place, so renaming or moving the file does not release it.
 - The local index gives each held-back item its own state and the date it was held back.
 
+## Looking inside a very large folder
+
+Proposed design, shown in the mock-up. The problem: a folder can hold thousands of photos, nobody will look at them all, and yet the person must be able to find and hold back the few they would not want sent.
+
+**Principles**
+
+1. **Looking is optional.** The report's button works without opening anything. The first line inside a folder says so: "You do not have to look through them."
+2. **Never one long wall of pictures.** A folder is always shown as groups first.
+3. **The app points at what is worth checking.** It gathers the kinds of thing people most often hold back, so they need not hunt.
+4. **A tick always means "will be added".** The same rule at every level: folder, group, day, single picture. Unticking holds back.
+5. **Every hold-back can be undone on the spot**, and all of them are listed in the report.
+
+**Three levels**
+
+| Level | What the person sees | What they can do |
+|---|---|---|
+| **Folder** | Two short lists of groups. "Worth a look" and "By date". Each group is one line: a tick, its name, how many items, five sample pictures spread across the group, and "Open". | Untick a whole group. Open one. |
+| **Group** | A screenful at a time (24 pictures, then "Show 24 more"), under a heading for each day. Each day has a tick; each picture has a tick in its corner. Held-back pictures go dark and say "Held back". | Untick a day or single pictures. Click a picture to see it larger. |
+| **One picture** | The picture large, with its name, date and size, Previous and Next, and one button: "Hold this one back" or "Put this one back". | Decide about one picture at a time. |
+
+**"Worth a look"** is worked out on the computer from plain facts about the files. No picture is analysed for what it shows.
+
+- **Videos**, because they are large and often personal.
+- **Pictures that did not come from a camera**: saved from the internet or from messages. Recognised by the absence of camera details in the file.
+- **From messaging apps**, recognised by the folder or file name.
+
+**"By date"** uses the date the picture was taken, or the file's date when there is none. Large folders are grouped by year, then month, then day; small ones start at month or day. Undated files form their own group.
+
+**How it stays quick with thousands of files**
+
+- Groups and counts come from the local index, which already exists for the report, so the folder level appears at once.
+- Small preview pictures are made only for what is on screen, using the preview stored inside most photo files where there is one.
+- Videos show one frame and their length. Other files show an icon and a name, in a list rather than a grid.
+
+**After something has been sent**, pictures already safe at home are shown with their tick locked and the words "Safe at home". Holding back applies only to what has not been sent.
+
+**In the report**, held-back things are summed up rather than listed one by one when there are many: a whole group gets one line with "Put back"; more than two single pictures from one group get one line ("11 items from 2020") with "Show them".
+
+**Not in the design:** recognising faces or the subject of a picture, and selecting a range by dragging or Shift-clicking. The day tick covers the common case of "everything from that day" without either.
+
 ## Reconciliation: how the groups are worked out
 
 Three records:
@@ -347,6 +387,7 @@ No existing sync program found in the December survey has the report-and-agree s
 ## Open
 
 - **Everyday design:** review the notices and the problem messages in the mock-up.
+- **Looking inside large folders:** review in the mock-up; in particular whether the three "Worth a look" groups are the right ones.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
