@@ -55,6 +55,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **How things get in, on a computer** (owner, later the same day, replacing the earlier "open the app and choose" answer for desktops): "It needs to be more of consistent sync daemon on the desktop at least; allow adding folders as watched, and have it build a report of files already available vs will be uploaded vs ignored (need ignore rules as well) before they accept the action of pushing data." So: the person adds existing folders to be watched; before anything is pushed they see a report in three groups (already available, will be uploaded, ignored); ignore rules are required; nothing is pushed until they accept.
 - **New files in a watched folder** (owner): "Should default require consent but allow option to automatically accept."
 - **How things get in, on a phone** (owner): "Phone app is a concern; need ability to send bulk selections/folders." Choosing photos one at a time is not enough.
+- **Phone apps deferred** (owner, later): "I will defer paid dev memberships indefinitely and focus on desktops." The owner asked whether the desktop app can pull from Google Photos and Apple iCloud instead; the findings are in `docs/CLIENT.md`.
 - **What to work on now** (owner): "Don't worry about immich/presentation yet, just collection and reconciliation."
 - The owner judged that an empty folder to copy things into would confuse users more than the alternatives. Large old collections can be loaded by the owner.
 - **Skipping uploads of files the server already has:** the owner called this nice to have, before asking for the report above. The report's "already available" group needs the same check, so it is now needed on computers.
@@ -64,4 +65,4 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 ## Still open
 
 - **Direction.** Two candidates were on the table: (A) Immich, which the owner already runs, with one shared "Family" album as the place everyone adds to; (C) a small purpose-built app. The owner has not chosen in so many words, but the desktop behaviour asked for above is not something the Immich apps do, so the desktop client is being designed as purpose-built (`docs/CLIENT.md`). What sits behind it on the server is undecided, and the owner has said to leave Immich and presentation aside for now. The Immich trial (`docs/TRIAL-immich-family-album.md`) is on hold.
-- **How the phone app is delivered.** Bulk sending from phones points to app-store apps rather than a web page (`docs/CLIENT.md`); the owner has not yet confirmed.
+- **Phone photos by way of the computer.** Which routes to build (iCloud Photos on Windows, Google Photos export, cable), and in what order. Phone apps themselves are deferred.

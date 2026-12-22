@@ -1,6 +1,7 @@
 # The Reliquary client: what a relative installs
 
-- **Status:** Draft design, revised twice on 2026-12-22 on the owner's direction. For the owner's review. Follows `docs/BRIEF.md`.
+- **Status:** Draft design, revised on 2026-12-22 on the owner's direction. For the owner's review. Follows `docs/BRIEF.md`.
+- **Phones:** phone apps are deferred indefinitely (they need paid developer accounts). The work is on the desktop app, which also collects phone photos by way of the phone's cloud.
 - **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is left out). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
 - **Mock-up:** a clickable prototype exists as a private artifact (link in the session of this date). Example names, folders and numbers only.
 
@@ -9,8 +10,8 @@
 One app that lets a family member put photos, videos and occasional files into the shared family archive, with nothing to learn.
 
 - **On a computer** it is a background program that watches the folders the person names.
-- **On a phone** the person sends whole albums, a folder, or a large selection when they choose to.
-- **In both**, a report comes first and nothing is sent until the person agrees.
+- **Phone photos** reach it through the computer: from iCloud Photos, from a Google Photos export, or from a phone plugged in by cable. A phone app is deferred.
+- **Always**, a report comes first and nothing is sent until the person agrees.
 
 ## Rules
 
@@ -99,9 +100,54 @@ After the first agreement:
 
 Underneath: a small background service that starts at sign-in, with a tray icon, on Windows and Linux. It uses the operating system's file-change notices plus the scheduled full pass, because notices can be missed (network drives, sleep, limits on Linux). Uploads are resumable, a few at a time, and slow down or pause on battery or a metered connection.
 
-## Phone: albums, folders and large selections
+## Phone photos, collected by the computer
 
-The owner's requirement: a phone must be able to send in bulk, not one photo at a time.
+Most relatives' phones already copy their photos to iCloud or Google Photos. The desktop app can collect from there. Every route below feeds the same report and agreement as a watched folder, and none needs a developer account or a fee. Facts were checked on 2026-12-22 unless marked.
+
+| Route | Computers | How automatic | Main limit |
+|---|---|---|---|
+| **iCloud Photos**, through Apple's own iCloud for Windows | Windows | Continuous once set up | The relative installs Apple's app and signs in. Nothing official for Linux. |
+| **Google Photos**, through a scheduled export (Takeout) | Windows, Linux | Every two months; renewed once a year | Not live. The relative sets the export up yearly. |
+| **Google Photos**, through Google's chooser | Windows, Linux | Only when the person does it | 2,000 items at a time, ticked by hand. |
+| **Phone plugged in by cable** | Windows; Linux with more work | Only when plugged in | Sees only what is physically on the phone. |
+| **A folder another product fills** (OneDrive or Dropbox camera upload) | Wherever that product runs | Continuous | Only for relatives who already use one. |
+
+### iCloud Photos on Windows
+
+- Apple's iCloud for Windows (free, from the Microsoft Store) shows iCloud Photos as a folder under Pictures. A photo, or the whole folder, can be set to "Always keep on this device".
+- The desktop app recognises that folder and offers it by name ("Your iPhone photos"). From then on it is a watched folder like any other.
+- Photos there can be stand-ins that are fetched when opened. The app must read the real file, and list any it cannot fetch under "Could not be read".
+- Apple states that a photo deleted on another device is deleted from the PC too, even when kept on the device. That does not matter here: the archive never deletes.
+- Some people report that keeping a large library downloaded is unreliable, or that smaller versions arrive instead of originals. This needs a test with a real library before it is relied on.
+
+### iCloud Photos on Linux
+
+Apple provides nothing. The unofficial downloader (icloudpd) imitates the iCloud website: it needs the person's Apple password, must be signed in again about every two months, and does not work when the account has Advanced Data Protection on. A sign-in failure was reported in May 2026. Not recommended as a built-in route. A Linux user with an iPhone would use the cable, or download from icloud.com into a watched folder.
+
+### Google Photos
+
+Since 31 March 2025 Google no longer lets any program read a person's whole library; a program can see only what it uploaded itself. Two official routes remain.
+
+- **Scheduled export (Takeout).** The person asks Google once for an export of Google Photos only, repeated every two months for a year. Since June 2026 the later exports contain only what is new or edited. Google can deliver each export as a download link or straight into Drive, Dropbox, OneDrive or Box. The desktop app recognises an export archive (in Downloads, or in a cloud folder that syncs to the computer), unpacks it and runs the report. Delivered to OneDrive on a Windows PC, the archive should arrive without the person doing anything between yearly renewals; that chain is untested. Accounts in Google's Advanced Protection Programme cannot schedule exports. *From memory, not re-checked:* the archive holds the files as Google stores them, with a small data file beside each giving its date, place and description.
+- **Google's chooser (Picker).** The app opens a Google window; the person ticks up to 2,000 items; the app downloads them. It needs a free Google developer project, and Google shows an "unverified app" warning unless the app passes Google's review. Whether videos come down in original quality is not confirmed.
+
+*From memory:* photos Google stored in its reduced "Storage saver" quality are not identical to the originals, so they will not match a copy that came from a computer.
+
+### Phone by cable
+
+A plugged-in phone appears to the computer as a camera or storage device, and the app can import from it. Apple states that with iCloud Photos on, originals must be downloaded to the iPhone before they can be imported; photos held only in iCloud are not seen over the cable.
+
+### Order to build
+
+1. Watched folders (the core).
+2. Recognise the iCloud Photos folder on Windows. Little extra work: it is a watched folder plus handling of stand-in files.
+3. Import of Google export archives.
+4. Cable import.
+5. Google's chooser last, if at all.
+
+## Deferred: phone apps
+
+Kept for when phone apps are taken up again. The requirement recorded then: a phone must be able to send in bulk, not one photo at a time.
 
 ### Ways in
 
@@ -148,7 +194,7 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
-- **Phone delivery:** confirm app-store apps, with the two developer accounts above.
+- **Which phone-photo routes to build**, and in what order (a proposal is above).
+- **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
 - **The server:** what provides the six operations above. Deferred with the rest of the server side until the client behaviour is agreed.
-- **Hashing iPhone photos kept in iCloud:** confirm the behaviour on a real device before promising the report on iPhone.
