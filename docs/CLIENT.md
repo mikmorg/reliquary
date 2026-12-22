@@ -33,8 +33,8 @@ The owner asked for a choice between sharing with the whole family and sharing o
   - **Only me and [organiser's name]** can see it.
 - **Not hidden from the organiser, and not encrypted.** The second level keeps things from the rest of the family. The organiser, and anyone who can get into the home server, can read them. The app's wording must never suggest otherwise.
 - **Where the choice is made:** on each line of the guided-mode findings list, and when a folder is added by hand. It is shown on the folder's line on the Home screen and at the top of every report.
-- **Suggested starting choice:** the whole family for collections of photos and videos; only me and the organiser for folders of documents. The person can change it before agreeing.
-- **Changing it later:** the person can open something up to the whole family at any time. Taking something back from the family goes to the organiser as a request, like removal, because others may already have seen it.
+- **Starting choice (agreed by the owner):** the whole family for collections of photos and videos; only me and the organiser for folders of documents. The person can change it before agreeing.
+- **Changing it later (agreed by the owner):** the person can open something up to the whole family at any time. Taking something back from the family goes to the organiser as a request, like removal, because others may already have seen it.
 - **The same file from two people:** the level belongs to each person's own record of the file (the sighting), not to the file. If one person keeps a file personal and another shares an identical file with the family, the family sees it through the second person only.
 - **"Already safe at home" stays discreet:** the report says a file is already held, but names who added it only when that person shared it with the whole family.
 - **Kinds of file:** personal folders will hold more than photos. The organiser's list of accepted kinds is therefore set separately for each level, with the personal level accepting most ordinary files.
@@ -245,7 +245,6 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
-- **Who can see it:** confirm the proposed details above, in particular the starting choice for each kind of folder and whether a relative may take something back from the family without asking.
 - **The second first-run mode:** not yet described by the owner.
 - **Who picks the mode:** proposed that the organiser sets it per person in the invitation, so a relative is never asked to choose between modes.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).

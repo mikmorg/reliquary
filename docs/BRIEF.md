@@ -14,7 +14,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **Shared files only.** A relative puts things into Reliquary, and everything put in is assumed shared with the entire family.
 - A **Dropbox-like client** on computers and phones. On computers it is a sync daemon over folders the person adds as watched; on phones the person sends bulk selections, albums or folders.
 - **Not in scope:** backing up whole camera rolls; encrypted tiers; whole-computer backup. (Private tiers were discussed and dropped as "getting out of hand".)
-- **Changed later the same day:** the owner asked for one further choice per thing added. In the owner's words: "You should also add a way to say share it with the whole family versus only share it with me. From my dad, because I want to use this for his other more personal backups." So there are now two levels: shared with the whole family, or shared only with the owner. Nothing was said about encryption, and none is assumed.
+- **Changed later the same day:** the owner asked for one further choice per thing added. In the owner's words: "You should also add a way to say share it with the whole family versus only share it with me. From my dad, because I want to use this for his other more personal backups." So there are now two levels: shared with the whole family, or shared only with the owner. Nothing was said about encryption, and none is assumed. The owner then agreed two details: photo and video collections start as shared with the whole family and folders of documents start as shared only with the owner, changeable before agreeing; and a person can open a personal item to the family at once, while making a shared item personal again goes to the owner as a request.
 
 ## People and devices
 
