@@ -52,9 +52,11 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **Content:** mostly photos and videos, with some other files (scans, letters, family documents).
 - **Viewing:** a photo gallery is wanted later; getting things safely in comes first, with simple browsing to start.
 - **App identity:** relatives may install existing, differently named apps (for example Immich or Nextcloud). A Reliquary-branded app is not required.
-- **How things get in on a computer:** the owner asked for a recommendation suited to very non-technical users. Not yet decided.
+- **How things get in:** by opening the app or page and choosing what to add. The owner judged that an empty folder to copy things into would confuse users more than the alternatives. Large old collections can be loaded by the owner.
+- **Skipping uploads of files the server already has:** nice to have, not essential.
+- **Cohesion:** the owner does not want several tools joined together; relatives should deal with one thing.
+- **Nextcloud:** not set up, and judged too difficult for non-technical relatives.
 
 ## Still open
 
-- Which existing tools to assemble, and what small pieces need writing.
-- How things get in on computers and phones (see above).
+- **Direction.** Two candidates: (A) Immich, which the owner already runs, with one shared "Family" album as the place everyone adds to; (C) a small purpose-built web app. The owner has not chosen. The working assumption is to trial A first (`docs/TRIAL-immich-family-album.md`) and decide about C from what the trial shows.
