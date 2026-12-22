@@ -56,6 +56,12 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **New files in a watched folder** (owner): "Should default require consent but allow option to automatically accept."
 - **How things get in, on a phone** (owner): "Phone app is a concern; need ability to send bulk selections/folders." Choosing photos one at a time is not enough.
 - **Phone apps deferred** (owner, later): "I will defer paid dev memberships indefinitely and focus on desktops." The owner asked whether the desktop app can pull from Google Photos and Apple iCloud instead; the findings are in `docs/CLIENT.md`.
+- **First-run modes on the desktop** (owner, by voice, 2026-12-22; taken from a machine transcript of the call, so the wording is approximate):
+  - There should be different modes of first run.
+  - One mode is "I just installed it and everything started working on its own", for someone like the owner's dad. It automatically finds collections of photographs and videos, presents them as a list of findings, and he says yes or no to adding each to synchronisation. Then it sits in the tray and synchronises consistently, every day from start-up.
+  - It searches again for new collections every two or three months.
+  - It asks him whether he wants a report of what is about to be uploaded shown before it happens, or to have it done without asking.
+  - The other mode or modes have not been described yet.
 - **What to work on now** (owner): "Don't worry about immich/presentation yet, just collection and reconciliation."
 - The owner judged that an empty folder to copy things into would confuse users more than the alternatives. Large old collections can be loaded by the owner.
 - **Skipping uploads of files the server already has:** the owner called this nice to have, before asking for the report above. The report's "already available" group needs the same check, so it is now needed on computers.

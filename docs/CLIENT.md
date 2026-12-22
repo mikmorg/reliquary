@@ -74,7 +74,28 @@ Underneath, every rule is one line in a pattern list in the familiar `.gitignore
 
 Changing a rule re-runs the report. Rules decide only what is sent from now on; adding one never removes something already in the archive.
 
+## First run: guided mode
+
+The owner wants more than one kind of first run. This is the first: for a relative with little feel for technology (the owner's example was his dad), who installs the app and has it find things for him. A second mode is still to be described. The owner's own points are recorded in `docs/BRIEF.md`; the detail below is proposed design.
+
+| Step | What the person sees |
+|---|---|
+| Install | The invitation link installs the app and signs him in, as before. |
+| Finding | "Looking for photos and videos on this computer." Nothing is sent. |
+| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has Yes and No. |
+| One question | "When new photos appear, should I ask you first, or just add them?" Two large choices; "Ask me first" is the one already marked. |
+| Go | The app moves to the tray and starts on the collections he said yes to. |
+
+- **Where it looks:** Pictures, Videos, Desktop, Documents, Downloads, the iCloud Photos folder if present, and other drives in the computer. It skips system and program folders.
+- **What counts as a collection:** a folder, with its sub-folders, that holds more than a handful of photos or videos after the ignore rules are applied. Small scatterings are not listed.
+- **Yes** makes the collection a watched folder. **No** is remembered, and that collection is not offered again.
+- **"Ask me first"** means each collection's report (already safe, will be added, left out) is shown for his agreement before sending, and so are later batches of new files. **"Just add them"** means the app sends without showing the report first, and gives a short summary afterwards ("This week, 42 photos were added"). Either way his answer becomes the starting setting for every folder, and can be changed later from the tray menu or per folder.
+- **Every day:** the app starts with the computer and brings the watched folders up to date at start-up and through the day.
+- **Every two to three months:** it quietly looks again for new collections. If it finds none, he hears nothing. If it finds some, he gets one notice with the same yes-or-no list.
+
 ## Computer: watched folders
+
+This is what a watched folder does once it exists, whether guided mode found it or the person added it by hand.
 
 | Step | What the person sees |
 |---|---|
@@ -209,6 +230,8 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
+- **The second first-run mode:** not yet described by the owner.
+- **Who picks the mode:** proposed that the organiser sets it per person in the invitation, so a relative is never asked to choose between modes.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
