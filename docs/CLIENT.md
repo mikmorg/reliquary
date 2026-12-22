@@ -119,10 +119,25 @@ Most relatives' phones already copy their photos to iCloud or Google Photos. The
 - Photos there can be stand-ins that are fetched when opened. The app must read the real file, and list any it cannot fetch under "Could not be read".
 - Apple states that a photo deleted on another device is deleted from the PC too, even when kept on the device. That does not matter here: the archive never deletes.
 - Some people report that keeping a large library downloaded is unreliable, or that smaller versions arrive instead of originals. This needs a test with a real library before it is relied on.
+- This route covers only relatives who have iCloud Photos turned on. An iPhone whose photos are not in iCloud (for example because the free 5 GB is full) is reached by cable instead.
+
+Most of the family's phones are iPhones and every iPhone owner has a Windows computer, so this is the main route for phone photos.
+
+**Test before relying on it** (the owner, on one Windows PC, with a real iCloud library):
+
+1. Install iCloud for Windows from the Microsoft Store, sign in, turn on Photos.
+2. Set the iCloud Photos folder to "Always keep on this device" and leave it for a day.
+3. Compare the number of items shown at icloud.com with the number of files in the folder.
+4. Open 20 photos and 5 videos. Are they full size? Which formats? Is the moving part of a Live Photo there? Is an edited photo the edited or the original version?
+5. Take a new photo on the phone. How long until it appears on the PC?
+6. Note how much disk space the folder takes.
+7. Before the download finishes, copy a not-yet-downloaded photo elsewhere with File Explorer. Does it download on demand or fail?
+
+Pass: the counts agree to within a handful, the files are full size, and a new photo arrives within an hour.
 
 ### iCloud Photos on Linux
 
-Apple provides nothing. The unofficial downloader (icloudpd) imitates the iCloud website: it needs the person's Apple password, must be signed in again about every two months, and does not work when the account has Advanced Data Protection on. A sign-in failure was reported in May 2026. Not recommended as a built-in route. A Linux user with an iPhone would use the cable, or download from icloud.com into a watched folder.
+Not needed: nobody in the family has an iPhone with only a Linux computer. For the record, Apple provides nothing, and the unofficial downloader (icloudpd) needs the person's Apple password, a fresh sign-in about every two months, and does not work when the account has Advanced Data Protection on.
 
 ### Google Photos
 
@@ -140,9 +155,9 @@ A plugged-in phone appears to the computer as a camera or storage device, and th
 ### Order to build
 
 1. Watched folders (the core).
-2. Recognise the iCloud Photos folder on Windows. Little extra work: it is a watched folder plus handling of stand-in files.
-3. Import of Google export archives.
-4. Cable import.
+2. Recognise the iCloud Photos folder on Windows. Covers most of the family's phones for little extra work: it is a watched folder plus handling of stand-in files.
+3. Import of Google export archives, for the Android phones.
+4. Cable import, for phones whose photos are in neither cloud.
 5. Google's chooser last, if at all.
 
 ## Deferred: phone apps

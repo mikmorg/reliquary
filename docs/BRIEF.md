@@ -18,7 +18,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 ## People and devices
 
 - 6–12 people in several homes.
-- Phones are mixed Android and iPhone. Computers are Windows and Linux; no Macs.
+- Phones are mixed Android and iPhone; most are iPhones. Computers are Windows and Linux; no Macs. Nobody has an iPhone together with only a Linux computer.
 - The least technical person can install an app from an app store and sign in with clear steps. They must never need to know what a VPN is.
 
 ## Behaviour the owner asked for
