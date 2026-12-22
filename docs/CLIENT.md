@@ -70,7 +70,7 @@ The owner asked that the review let a person withhold particular files indefinit
 
 1. **Straight away.** Each time something is held back, a bar appears: "Held back IMG_2048. Undo". Inside a folder, clicking the picture a second time does the same.
 2. **In any report.** "Held back by you" is always one of the four groups, with its count, even when the count is zero. Every held-back item is listed there with a "Put back" button. The Home screen shows the count on the folder's line ("541 held back") and its button opens the report.
-3. **By reminder.** When the app next asks "anything new to add?", it also says how many items are held back in each folder, with a link to the list. This is for the mistake nobody noticed.
+3. **By reminder (kept by the owner).** When the app next asks "anything new to add?", it also says how many items are held back in each folder, with a link to the list. This is for the mistake nobody noticed.
 
 **Putting back**
 
@@ -289,7 +289,6 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
-- **Holding back:** confirm the proposed workflow, in particular the reminder about held-back items.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
