@@ -12,7 +12,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 ## Scope (narrowed by the owner on 2026-12-22)
 
 - **Shared files only.** A relative puts things into Reliquary, and everything put in is assumed shared with the entire family.
-- A **Dropbox-like client** on computers and phones. On computers it is a sync daemon over folders the person adds as watched; on phones the person chooses what goes in.
+- A **Dropbox-like client** on computers and phones. On computers it is a sync daemon over folders the person adds as watched; on phones the person sends bulk selections, albums or folders.
 - **Not in scope:** backing up whole camera rolls; private or encrypted tiers; whole-computer backup. (Private tiers were discussed and dropped as "getting out of hand"; they may return later.)
 
 ## People and devices
@@ -53,7 +53,9 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **Viewing:** a photo gallery is wanted later; getting things safely in comes first, with simple browsing to start.
 - **App identity:** relatives may install existing, differently named apps (for example Immich or Nextcloud). A Reliquary-branded app is not required.
 - **How things get in, on a computer** (owner, later the same day, replacing the earlier "open the app and choose" answer for desktops): "It needs to be more of consistent sync daemon on the desktop at least; allow adding folders as watched, and have it build a report of files already available vs will be uploaded vs ignored (need ignore rules as well) before they accept the action of pushing data." So: the person adds existing folders to be watched; before anything is pushed they see a report in three groups (already available, will be uploaded, ignored); ignore rules are required; nothing is pushed until they accept.
-- **How things get in, on a phone:** by opening the app and choosing what to add.
+- **New files in a watched folder** (owner): "Should default require consent but allow option to automatically accept."
+- **How things get in, on a phone** (owner): "Phone app is a concern; need ability to send bulk selections/folders." Choosing photos one at a time is not enough.
+- **What to work on now** (owner): "Don't worry about immich/presentation yet, just collection and reconciliation."
 - The owner judged that an empty folder to copy things into would confuse users more than the alternatives. Large old collections can be loaded by the owner.
 - **Skipping uploads of files the server already has:** the owner called this nice to have, before asking for the report above. The report's "already available" group needs the same check, so it is now needed on computers.
 - **Cohesion:** the owner does not want several tools joined together; relatives should deal with one thing.
@@ -61,5 +63,5 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 
 ## Still open
 
-- **Direction.** Two candidates were on the table: (A) Immich, which the owner already runs, with one shared "Family" album as the place everyone adds to; (C) a small purpose-built app. The owner has not chosen in so many words, but the desktop behaviour asked for above is not something the Immich apps do, so the desktop client is being designed as purpose-built (`docs/CLIENT.md`). What sits behind it on the server is undecided. The Immich trial (`docs/TRIAL-immich-family-album.md`) remains available as a cheap test for phones.
-- **New files in a watched folder:** whether each new batch must be accepted, or a folder can be set to send without asking after its first report.
+- **Direction.** Two candidates were on the table: (A) Immich, which the owner already runs, with one shared "Family" album as the place everyone adds to; (C) a small purpose-built app. The owner has not chosen in so many words, but the desktop behaviour asked for above is not something the Immich apps do, so the desktop client is being designed as purpose-built (`docs/CLIENT.md`). What sits behind it on the server is undecided, and the owner has said to leave Immich and presentation aside for now. The Immich trial (`docs/TRIAL-immich-family-album.md`) is on hold.
+- **How the phone app is delivered.** Bulk sending from phones points to app-store apps rather than a web page (`docs/CLIENT.md`); the owner has not yet confirmed.
