@@ -21,8 +21,23 @@ One app that lets a family member put photos, videos and occasional files into t
 4. **No password.** The invitation link signs the device in once and it stays signed in.
 5. **It says what happened.** "Safe at home" is shown only once the home server confirms it holds the file.
 6. **Nothing is lost by accident.** People ask for removal; they cannot delete.
-7. **One sentence of warning.** Everything added can be seen by the whole family. The report repeats it at the moment of agreeing.
+7. **It always says who will see it.** Each folder is either for the whole family or only for the person and the organiser. The report repeats which, at the moment of agreeing.
 8. **It looks after itself.** It updates itself and resumes after a restart or a lost connection.
+
+## Who can see it
+
+The owner asked for a choice between sharing with the whole family and sharing only with him, so the app can also hold a relative's more personal files. The rest of this section is proposed design.
+
+- **Two levels**, chosen per watched folder:
+  - **The whole family** can see it.
+  - **Only me and [organiser's name]** can see it.
+- **Not hidden from the organiser, and not encrypted.** The second level keeps things from the rest of the family. The organiser, and anyone who can get into the home server, can read them. The app's wording must never suggest otherwise.
+- **Where the choice is made:** on each line of the guided-mode findings list, and when a folder is added by hand. It is shown on the folder's line on the Home screen and at the top of every report.
+- **Suggested starting choice:** the whole family for collections of photos and videos; only me and the organiser for folders of documents. The person can change it before agreeing.
+- **Changing it later:** the person can open something up to the whole family at any time. Taking something back from the family goes to the organiser as a request, like removal, because others may already have seen it.
+- **The same file from two people:** the level belongs to each person's own record of the file (the sighting), not to the file. If one person keeps a file personal and another shares an identical file with the family, the family sees it through the second person only.
+- **"Already safe at home" stays discreet:** the report says a file is already held, but names who added it only when that person shared it with the whole family.
+- **Kinds of file:** personal folders will hold more than photos. The organiser's list of accepted kinds is therefore set separately for each level, with the personal level accepting most ordinary files.
 
 ## The report
 
@@ -44,7 +59,7 @@ Three records:
 
 - **Local index**, on the device. One line per file in a watched folder or chosen album: where it is, size, modified time, content hash, which rule (if any) left it out, and its state.
 - **Holdings**, on the server. The set of content hashes the archive holds, for the whole family.
-- **Sightings**, on the server. For every file in an accepted report, including those already held: which person and device, the folder and file name, the modified time, and the hash. This is what later answers "where did this come from?" and "what did I put in?", even for a file someone else sent first.
+- **Sightings**, on the server. For every file in an accepted report, including those already held: which person and device, the folder and file name, the modified time, the hash, and who may see it (the whole family, or only the person and the organiser). This is what later answers "where did this come from?" and "what did I put in?", even for a file someone else sent first.
 
 The steps:
 
@@ -82,7 +97,7 @@ The owner wants more than one kind of first run. This is the first: for a relati
 |---|---|
 | Install | The invitation link installs the app and signs him in, as before. |
 | Finding | "Looking for photos and videos on this computer." Nothing is sent. |
-| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has Yes and No. |
+| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has three choices: Yes, for the whole family · Yes, only for me and [organiser's name] · No. |
 | One question | "When new photos appear, should I ask you first, or just add them?" Two large choices; "Ask me first" is the one already marked. |
 | Go | The app moves to the tray and starts on the collections he said yes to. |
 
@@ -230,6 +245,7 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
+- **Who can see it:** confirm the proposed details above, in particular the starting choice for each kind of folder and whether a relative may take something back from the family without asking.
 - **The second first-run mode:** not yet described by the owner.
 - **Who picks the mode:** proposed that the organiser sets it per person in the invitation, so a relative is never asked to choose between modes.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
