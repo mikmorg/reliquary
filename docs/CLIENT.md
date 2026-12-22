@@ -2,7 +2,7 @@
 
 - **Status:** Draft design, revised on 2026-12-22 on the owner's direction. For the owner's review. Follows `docs/BRIEF.md`.
 - **Phones:** phone apps are deferred indefinitely (they need paid developer accounts). The work is on the desktop app, which also collects phone photos by way of the phone's cloud.
-- **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is left out). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
+- **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is skipped out). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
 - **Mock-up:** a clickable prototype of the desktop app exists as a private artifact (link in the session of this date). It shows the first run, the sharing choice, the report and holding back. Example names, folders and numbers only.
 
 ## Aim
@@ -17,7 +17,7 @@ One app that lets a family member put photos, videos and occasional files into t
 
 1. **Nothing leaves without a yes.** The person says yes to each folder, and by default reviews a report before anything is sent. Sending without the report is something a person switches on, never the starting state.
 2. **One way only.** The client reads and never changes, moves or deletes anything on the device. Deleting or moving a file on the device never removes it from the archive.
-3. **Left out is explained.** Every file the app skips by itself has a plain reason, and the person can see and change it.
+3. **What the app skips is explained.** Every file the app skips by itself has a plain reason, and the person can see and change it.
 4. **Holding back is never final.** Anything the person chooses not to send stays on the computer, is not sent, and can be put back at any time.
 5. **No password.** The invitation link signs the device in once and it stays signed in.
 6. **It says what happened.** "Safe at home" is shown only once the home server confirms it holds the file.
@@ -47,9 +47,9 @@ The same wherever it appears. It opens with who will see the files, then puts ev
 | Group | Meaning | What the person can do |
 |---|---|---|
 | **Already safe at home** | The archive already holds a file with identical content, from this person or anyone in the family. It will not be sent again. | Nothing needed. |
-| **Will be added** | Not in the archive, not left out, not held back. Shown with count, total size and a rough time. | Open the list of folders inside; untick a folder, or look inside one and click single items, to hold them back. |
+| **Will be added** | Not in the archive, not skipped, not held back. Shown with count, total size and a rough time. | Open the list of folders inside; untick a folder, or look inside one and click single items, to hold them back. |
 | **Held back by you** | The person chose not to send these. | "Put back" on any line. |
-| **Left out** | The app skipped these by a rule. Shown with the reasons. | "See why, or change it" opens the rules. |
+| **Skipped by the app** | The app skipped these by a rule. Shown with the reasons. | "See why, or change it" opens the rules. |
 
 A further line appears only when needed: **Could not be read** (locked, no permission, or not actually on the device), with the names, so nothing is skipped silently.
 
@@ -97,14 +97,14 @@ Three records:
 
 The steps:
 
-1. Apply the ignore rules. Matching files are **left out** and are not hashed.
+1. Apply the ignore rules. Matching files are **skipped** and are not hashed.
 2. Hash the rest (SHA-256 of the whole file). The local index remembers hashes, so only new or changed files are hashed on later passes.
 3. Ask the server, in batches, which of those hashes it holds. Held → **already safe**. Not held → **will be added**.
 4. On acceptance: upload what is to be added; record sightings for both groups; mark each file safe only when the server confirms it.
 
 When it runs: when a folder or album is added; when the device reports a change; after a rule is changed; and on a schedule (a full pass, weekly by default). The scheduled pass also re-asks the server about files already marked safe. If the server no longer holds one, the file goes back to "will be added" and the organiser is told, so drift in either direction is caught.
 
-File states: left out · held back · already safe · waiting for OK · queued · sending · safe at home · could not be read.
+File states: skipped · held back · already safe · waiting for OK · queued · sending · safe at home · could not be read.
 
 Known limit: matching is by identical content. The same picture saved twice in different forms (sent through a messaging app, exported in another format, edited) counts as two different files.
 
@@ -115,7 +115,7 @@ Three layers. The first match decides.
 1. **Built in, always on.** Hidden and system files, temporary and partial files, operating-system clutter (`Thumbs.db`, `desktop.ini`, `.DS_Store`, `~$*`, `*.tmp`, `*.part`, `*.crdownload`), programs and installers, the app's own files.
 2. **Set by the organiser for the whole family.** Which kinds of file are accepted at all (default: photos, videos, documents, scans), a largest file size, and any family-wide exclusions. Relatives see these as locked lines marked "set by the family organiser".
 3. **Chosen by the person, per folder or album.**
-   - Plain switches, on by default: leave out screenshots; leave out pictures too small to be photos.
+   - Plain switches, on by default: skip screenshots; skip pictures too small to be photos.
    - Particular folders and files the person does not want sent are not rules. They are held back (see above), and are listed in the report rather than here.
 
 Underneath, every rule is one line in a pattern list in the familiar `.gitignore` style, so the organiser can read and write them directly. Relatives only see switches and names. Each rule carries a plain reason, which is what the report shows.
@@ -137,7 +137,7 @@ The owner first described two modes, one for a relative with little feel for tec
 | Step | What the person sees |
 |---|---|
 | Finding | "Looking for photos and videos on this computer." Nothing is sent. |
-| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has three choices: the whole family · only me and [organiser's name] · don't add. |
+| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has three choices: the whole family · only me and [organiser's name] · don't add. The owner confirmed that even the least technical relative is shown all three. |
 | One question | "Before anything is sent, should I show you what it is?" Two large choices; "Yes, ask me first" is the usual one and the larger. |
 | Home | The chosen collections, each with its report ready to review (or already sending, if the answer was "just add them"). |
 
@@ -182,7 +182,7 @@ Underneath: a small background service that starts at sign-in, with a tray icon,
 
 ## Everyday: tray, notices and problems
 
-Proposed design, not yet reviewed by the owner.
+Proposed design. The owner has agreed that the tray menu has no "Quit"; the rest is still to be reviewed. It is shown in the mock-up, including a "Show a situation" control for the problem cases.
 
 ### The tray icon
 
@@ -204,7 +204,7 @@ A click opens the window. The menu is short:
 - Pause for an hour · Pause until tomorrow (or Resume)
 - Look for new photos now
 
-There is no "Quit". A relative who quits would silently stop being protected; pausing ends by itself.
+There is no "Quit" (agreed by the owner). A relative who quits would silently stop being protected; pausing ends by itself.
 
 ### Notices
 
@@ -346,9 +346,7 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
-- **Everyday design:** review the tray, notices and problems section; in particular, no "Quit" in the tray menu.
-- **Findings list:** three buttons per collection as drawn, or a plain yes/no with the suggested sharing level stated and changeable.
-- **Wording of "Left out":** consider "Skipped by the app", so it is not confused with "Held back by you".
+- **Everyday design:** review the notices and the problem messages in the mock-up.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
