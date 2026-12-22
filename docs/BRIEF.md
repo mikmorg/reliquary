@@ -62,7 +62,9 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
   - One mode is "I just installed it and everything started working on its own", for someone like the owner's dad. It automatically finds collections of photographs and videos, presents them as a list of findings, and he says yes or no to adding each to synchronisation. Then it sits in the tray and synchronises consistently, every day from start-up.
   - It searches again for new collections every two or three months.
   - It asks him whether he wants a report of what is about to be uploaded shown before it happens, or to have it done without asking.
-  - The other mode or modes have not been described yet.
+  - The other mode (owner, typed later): it is for "my more technically adept relatives who are going to want to select their own folders" and whether each goes to the owner or to the whole family. The owner then concluded: "There's not a whole lot of difference. I think the only difference is adding or enabling the ability to do the auto search function. So maybe we just have that as an optional execution that they do when they start it up."
+  - For those relatives (owner): "by default for them, they're going to want to review the outgoing files before sending them. So don't automatically do it."
+- **Review** (owner): "The review process should also include the ability to deselect or withhold certain files indefinitely", with "the ability to undo that withholding in case it was accidentally done on a file they do want to share with the family, that kind of workflow needs good design."
 - **What to work on now** (owner): "Don't worry about immich/presentation yet, just collection and reconciliation."
 - The owner judged that an empty folder to copy things into would confuse users more than the alternatives. Large old collections can be loaded by the owner.
 - **Skipping uploads of files the server already has:** the owner called this nice to have, before asking for the report above. The report's "already available" group needs the same check, so it is now needed on computers.

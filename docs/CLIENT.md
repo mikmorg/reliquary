@@ -3,7 +3,7 @@
 - **Status:** Draft design, revised on 2026-12-22 on the owner's direction. For the owner's review. Follows `docs/BRIEF.md`.
 - **Phones:** phone apps are deferred indefinitely (they need paid developer accounts). The work is on the desktop app, which also collects phone photos by way of the phone's cloud.
 - **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is left out). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
-- **Mock-up:** a clickable prototype exists as a private artifact (link in the session of this date). Example names, folders and numbers only.
+- **Mock-up:** a clickable prototype of the desktop app exists as a private artifact (link in the session of this date). It shows the first run, the sharing choice, the report and holding back. Example names, folders and numbers only.
 
 ## Aim
 
@@ -15,18 +15,19 @@ One app that lets a family member put photos, videos and occasional files into t
 
 ## Rules
 
-1. **Nothing leaves without a yes.** Every folder or album gets a report first. Asking is the default; a watched folder can be switched to add new items by itself.
+1. **Nothing leaves without a yes.** The person says yes to each folder, and by default reviews a report before anything is sent. Sending without the report is something a person switches on, never the starting state.
 2. **One way only.** The client reads and never changes, moves or deletes anything on the device. Deleting or moving a file on the device never removes it from the archive.
-3. **Left out is explained.** Every ignored file has a plain reason, and the person can see and change what is left out.
-4. **No password.** The invitation link signs the device in once and it stays signed in.
-5. **It says what happened.** "Safe at home" is shown only once the home server confirms it holds the file.
-6. **Nothing is lost by accident.** People ask for removal; they cannot delete.
-7. **It always says who will see it.** Each folder is either for the whole family or only for the person and the organiser. The report repeats which, at the moment of agreeing.
-8. **It looks after itself.** It updates itself and resumes after a restart or a lost connection.
+3. **Left out is explained.** Every file the app skips by itself has a plain reason, and the person can see and change it.
+4. **Holding back is never final.** Anything the person chooses not to send stays on the computer, is not sent, and can be put back at any time.
+5. **No password.** The invitation link signs the device in once and it stays signed in.
+6. **It says what happened.** "Safe at home" is shown only once the home server confirms it holds the file.
+7. **Nothing is lost by accident.** People ask for removal; they cannot delete.
+8. **It always says who will see it.** Each folder is either for the whole family or only for the person and the organiser. The report repeats which, at the moment of agreeing.
+9. **It looks after itself.** It updates itself and resumes after a restart or a lost connection.
 
 ## Who can see it
 
-The owner asked for a choice between sharing with the whole family and sharing only with him, so the app can also hold a relative's more personal files. The rest of this section is proposed design.
+The owner asked for a choice between sharing with the whole family and sharing only with the owner, so the app can also hold a relative's more personal files. The rest of this section is proposed design.
 
 - **Two levels**, chosen per watched folder:
   - **The whole family** can see it.
@@ -41,17 +42,50 @@ The owner asked for a choice between sharing with the whole family and sharing o
 
 ## The report
 
-The same on every device. Every file in the chosen folder or album lands in exactly one group:
+The same wherever it appears. It opens with who will see the files, then puts every file in the folder in exactly one group:
 
 | Group | Meaning | What the person can do |
 |---|---|---|
 | **Already safe at home** | The archive already holds a file with identical content, from this person or anyone in the family. It will not be sent again. | Nothing needed. |
-| **Will be added** | Not in the archive and not ignored. Shown with count, total size and a rough time. | Open the list by sub-folder or album and untick any. |
-| **Left out** | Matched an ignore rule. Shown with the reasons. | "See why, or change it" opens the rules. |
+| **Will be added** | Not in the archive, not left out, not held back. Shown with count, total size and a rough time. | Open the list of folders inside; untick a folder, or look inside one and click single items, to hold them back. |
+| **Held back by you** | The person chose not to send these. | "Put back" on any line. |
+| **Left out** | The app skipped these by a rule. Shown with the reasons. | "See why, or change it" opens the rules. |
 
-A fourth line appears only when needed: **Could not be read** (locked, no permission, or not actually on the device), with the names, so nothing is skipped silently.
+A further line appears only when needed: **Could not be read** (locked, no permission, or not actually on the device), with the names, so nothing is skipped silently.
 
 The report is the consent step. Each accepted report is kept, so the person and the organiser can later see what was agreed and when.
+
+## Holding back, and putting back
+
+The owner asked that the review let a person withhold particular files indefinitely, and undo that if it was done by mistake. The rest of this section is proposed design.
+
+**Holding back**
+
+- In the report, under "Will be added", the person can untick a whole folder, or choose "Look inside" and click single photos or files. Photos are shown as pictures, not file names.
+- A held-back item is not sent now and is not offered again in later reports. It is held back **indefinitely**, until the person puts it back.
+- Holding back a folder also holds back anything that appears in it later.
+- Nothing on the computer is touched.
+
+**Three ways to undo**, from quickest to slowest:
+
+1. **Straight away.** Each time something is held back, a bar appears: "Held back IMG_2048. Undo". Inside a folder, clicking the picture a second time does the same.
+2. **In any report.** "Held back by you" is always one of the four groups, with its count, even when the count is zero. Every held-back item is listed there with a "Put back" button. The Home screen shows the count on the folder's line ("541 held back") and its button opens the report.
+3. **By reminder.** When the app next asks "anything new to add?", it also says how many items are held back in each folder, with a link to the list. This is for the mistake nobody noticed.
+
+**Putting back**
+
+- A put-back item joins "Will be added". It is sent when the person next presses the button on that folder's report; the Home screen shows it as "N waiting for your OK".
+- In a folder set to add new items without asking, putting back is itself the yes, and the item is sent.
+
+**What holding back is not**
+
+- It is not removal. Holding back applies only to things not yet sent. Something already in the archive is taken out by "Ask to remove", which goes to the organiser.
+- It is not an ignore rule. Rules are the app's own judgement about kinds of file (screenshots, system files) and live on a separate screen. Held-back items are the person's own choices about particular things, and are kept apart so they are easy to find again.
+
+**Underneath**
+
+- A held-back item is recorded by its content as well as its place, so renaming or moving the file does not release it.
+- The local index gives each held-back item its own state and the date it was held back.
 
 ## Reconciliation: how the groups are worked out
 
@@ -70,7 +104,7 @@ The steps:
 
 When it runs: when a folder or album is added; when the device reports a change; after a rule is changed; and on a schedule (a full pass, weekly by default). The scheduled pass also re-asks the server about files already marked safe. If the server no longer holds one, the file goes back to "will be added" and the organiser is told, so drift in either direction is caught.
 
-File states: left out · already safe · waiting for OK · queued · sending · safe at home · could not be read.
+File states: left out · held back · already safe · waiting for OK · queued · sending · safe at home · could not be read.
 
 Known limit: matching is by identical content. The same picture saved twice in different forms (sent through a messaging app, exported in another format, edited) counts as two different files.
 
@@ -82,35 +116,45 @@ Three layers. The first match decides.
 2. **Set by the organiser for the whole family.** Which kinds of file are accepted at all (default: photos, videos, documents, scans), a largest file size, and any family-wide exclusions. Relatives see these as locked lines marked "set by the family organiser".
 3. **Chosen by the person, per folder or album.**
    - Plain switches, on by default: leave out screenshots; leave out pictures too small to be photos.
-   - Leave out a sub-folder or album (unticking it in the report creates the rule).
-   - On a computer, leave out one file or folder from its right-click menu.
+   - Particular folders and files the person does not want sent are not rules. They are held back (see above), and are listed in the report rather than here.
 
 Underneath, every rule is one line in a pattern list in the familiar `.gitignore` style, so the organiser can read and write them directly. Relatives only see switches and names. Each rule carries a plain reason, which is what the report shows.
 
 Changing a rule re-runs the report. Rules decide only what is sent from now on; adding one never removes something already in the archive.
 
-## First run: guided mode
+## First run
 
-The owner wants more than one kind of first run. This is the first: for a relative with little feel for technology (the owner's example was his dad), who installs the app and has it find things for him. A second mode is still to be described. The owner's own points are recorded in `docs/BRIEF.md`; the detail below is proposed design.
+The owner first described two modes, one for a relative with little feel for technology (the example given was the owner's dad) and one for technically adept relatives, then concluded that they differ only in whether the app searches for collections by itself. So there is one first run with one fork. The owner's own points are recorded in `docs/BRIEF.md`; the detail below is proposed design.
 
 | Step | What the person sees |
 |---|---|
-| Install | The invitation link installs the app and signs him in, as before. |
+| Install | The invitation link installs the app and signs the person in. |
+| Welcome | "Hello, [name]. You're in." and that they will choose who sees each folder. |
+| How to start | Two choices: **Look for my photos and videos** (the large one), or **I'll choose the folders myself**. |
+
+**If the app looks:**
+
+| Step | What the person sees |
+|---|---|
 | Finding | "Looking for photos and videos on this computer." Nothing is sent. |
-| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has three choices: Yes, for the whole family · Yes, only for me and [organiser's name] · No. |
-| One question | "When new photos appear, should I ask you first, or just add them?" Two large choices; "Ask me first" is the one already marked. |
-| Go | The app moves to the tray and starts on the collections he said yes to. |
+| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has three choices: the whole family · only me and [organiser's name] · don't add. |
+| One question | "Before anything is sent, should I show you what it is?" Two large choices; "Yes, ask me first" is the usual one and the larger. |
+| Home | The chosen collections, each with its report ready to review (or already sending, if the answer was "just add them"). |
+
+**If the person chooses by hand:** they go straight to Home, add folders one at a time, and say for each who should see it. They are not asked the question above: they always review the report before sending, and can switch a single folder to "add new items without asking" later. They can also run the search at any time from Home.
+
+After either path the app sits in the tray and everything else is the same.
 
 - **Where it looks:** Pictures, Videos, Desktop, Documents, Downloads, the iCloud Photos folder if present, and other drives in the computer. It skips system and program folders.
 - **What counts as a collection:** a folder, with its sub-folders, that holds more than a handful of photos or videos after the ignore rules are applied. Small scatterings are not listed.
 - **Yes** makes the collection a watched folder. **No** is remembered, and that collection is not offered again.
-- **"Ask me first"** means each collection's report (already safe, will be added, left out) is shown for his agreement before sending, and so are later batches of new files. **"Just add them"** means the app sends without showing the report first, and gives a short summary afterwards ("This week, 42 photos were added"). Either way his answer becomes the starting setting for every folder, and can be changed later from the tray menu or per folder.
+- **"Ask me first"** means each collection's report is shown for agreement before sending, and so are later batches of new files. **"Just add them"** means the app sends without showing the report first, and gives a short summary afterwards ("This week, 42 photos were added"). The answer becomes the starting setting for every folder, and can be changed later from the tray menu or per folder.
 - **Every day:** the app starts with the computer and brings the watched folders up to date at start-up and through the day.
-- **Every two to three months:** it quietly looks again for new collections. If it finds none, he hears nothing. If it finds some, he gets one notice with the same yes-or-no list.
+- **Every two to three months:** it quietly looks again for new collections. If it finds none, the person hears nothing. If it finds some, they get one notice with the same list of choices.
 
 ## Computer: watched folders
 
-This is what a watched folder does once it exists, whether guided mode found it or the person added it by hand.
+This is what a watched folder does once it exists, whether the search found it or the person added it by hand.
 
 | Step | What the person sees |
 |---|---|
@@ -245,8 +289,7 @@ No existing sync program found in the December survey has the report-and-agree s
 
 ## Open
 
-- **The second first-run mode:** not yet described by the owner.
-- **Who picks the mode:** proposed that the organiser sets it per person in the invitation, so a relative is never asked to choose between modes.
+- **Holding back:** confirm the proposed workflow, in particular the reminder about held-back items.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
