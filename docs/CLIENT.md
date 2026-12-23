@@ -89,43 +89,60 @@ The owner asked that the review let a person withhold particular files indefinit
 
 ## Looking inside a very large folder
 
-Proposed design, shown in the mock-up. The problem: a folder can hold thousands of photos, nobody will look at them all, and yet the person must be able to find and hold back the few they would not want sent.
+Proposed design, shown in the mock-up. Revised after the owner found the first version "a bit too specific to pictures and videos": it now treats every kind of file the same way, and pictures are one case among several.
+
+The problem: a folder can hold thousands of files, nobody will look at them all, and yet the person must be able to find and hold back the few they would not want sent.
 
 **Principles**
 
 1. **Looking is optional.** The report's button works without opening anything. The first line inside a folder says so: "You do not have to look through them."
-2. **Never one long wall of pictures.** A folder is always shown as groups first.
-3. **The app points at what is worth checking.** It gathers the kinds of thing people most often hold back, so they need not hunt.
-4. **A tick always means "will be added".** The same rule at every level: folder, group, day, single picture. Unticking holds back.
-5. **Every hold-back can be undone on the spot**, and all of them are listed in the report.
+2. **Never one long list.** A folder is always shown as groups first.
+3. **Any kind of file.** Nothing in the view assumes photos. Documents, spreadsheets, scans, videos and pictures all appear, each shown in the way that suits it.
+4. **The app points at what is worth checking**, so the person need not hunt.
+5. **A tick always means "will be added".** The same rule at every level. A dash in the tick means part of that group is held back.
+6. **Every hold-back can be undone on the spot**, and all of them are listed in the report.
 
 **Three levels**
 
 | Level | What the person sees | What they can do |
 |---|---|---|
-| **Folder** | Two short lists of groups. "Worth a look" and "By date". Each group is one line: a tick, its name, how many items, five sample pictures spread across the group, and "Open". | Untick a whole group. Open one. |
-| **Group** | A screenful at a time (24 pictures, then "Show 24 more"), under a heading for each day. Each day has a tick; each picture has a tick in its corner. Held-back pictures go dark and say "Held back". | Untick a day or single pictures. Click a picture to see it larger. |
-| **One picture** | The picture large, with its name, date and size, Previous and Next, and one button: "Hold this one back" or "Put this one back". | Decide about one picture at a time. |
+| **Folder** | "Worth a look", then everything arranged in groups. Each group is one line: a tick, its name, how many items, and what kinds of file it mostly holds. | Change how it is arranged. Untick a whole group. Open one. |
+| **Group** | A screenful at a time (24 items, then "Show 24 more"), with one tick for "Everything here" and one per item. | Untick single items, a day, or everything. Click an item to look at it. |
+| **One item** | The item large enough to decide about, with its name, where it is, date and size, Previous and Next, and one button: "Hold this one back" or "Put this one back". | Decide about one item at a time. |
 
-**"Worth a look"** is worked out on the computer from plain facts about the files. No picture is analysed for what it shows.
+**Three ways to arrange a folder**, chosen with one control:
 
-- **Videos**, because they are large and often personal.
-- **Pictures that did not come from a camera**: saved from the internet or from messages. Recognised by the absence of camera details in the file.
-- **From messaging apps**, recognised by the folder or file name.
+- **By folder:** the sub-folders the person already made. The default, because it is how they think of their own files.
+- **By date:** by year, then month, then day. The default when a folder has no structure of its own, such as a camera or phone folder.
+- **By kind of file:** pictures, videos, PDF documents, Word documents, spreadsheets, and so on.
 
-**"By date"** uses the date the picture was taken, or the file's date when there is none. Large folders are grouped by year, then month, then day; small ones start at month or day. Undated files form their own group.
+The three are views of the same files. Something held back in one view is held back in the others.
+
+**How a group is shown** depends on what is in it:
+
+- **Mostly pictures or videos:** as pictures, under a heading for each day, each day with its own tick.
+- **Anything else:** as a plain list. Each row has a tick, a small label for the kind of file, the name, the folder it is in, its date and its size.
+
+**How one item is shown:** a picture as a picture; a document as its first page; anything else as its name and details. A button opens the file in its usual program, for a proper look.
+
+**"Worth a look"** is worked out on the computer from file names, sizes and other plain facts. The contents of files are not read or analysed.
+
+- **The largest files**, as a list with sizes. These decide how long sending takes.
+- **Names that suggest something personal**: tax, bank, payslip, passport, medical, insurance, passwords. Most useful for a folder the whole family will see.
+- **Saved from the internet or from messages**: things the person did not make themselves.
+
+A group appears only when it has something in it.
 
 **How it stays quick with thousands of files**
 
 - Groups and counts come from the local index, which already exists for the report, so the folder level appears at once.
-- Small preview pictures are made only for what is on screen, using the preview stored inside most photo files where there is one.
-- Videos show one frame and their length. Other files show an icon and a name, in a list rather than a grid.
+- Previews are made only for what is on screen.
 
-**After something has been sent**, pictures already safe at home are shown with their tick locked and the words "Safe at home". Holding back applies only to what has not been sent.
+**After something has been sent**, items already safe at home are shown with their tick locked and the words "Safe at home". Holding back applies only to what has not been sent.
 
-**In the report**, held-back things are summed up rather than listed one by one when there are many: a whole group gets one line with "Put back"; more than two single pictures from one group get one line ("11 items from 2020") with "Show them".
+**In the report**, held-back things are summed up when there are many: one line per folder ("81 items in Scans and letters") with "Show them" and "Put all back".
 
-**Not in the design:** recognising faces or the subject of a picture, and selecting a range by dragging or Shift-clicking. The day tick covers the common case of "everything from that day" without either.
+**Not in the design:** reading or analysing the contents of files, recognising faces, and selecting a range by dragging or Shift-clicking.
 
 ## Reconciliation: how the groups are worked out
 
@@ -170,14 +187,14 @@ The owner first described two modes, one for a relative with little feel for tec
 |---|---|
 | Install | The invitation link installs the app and signs the person in. |
 | Welcome | "Hello, [name]. You're in." and that they will choose who sees each folder. |
-| How to start | Two choices: **Look for my photos and videos** (the large one), or **I'll choose the folders myself**. |
+| How to start | Two choices: **Look for my photos, videos and documents** (the large one), or **I'll choose the folders myself**. |
 
 **If the app looks:**
 
 | Step | What the person sees |
 |---|---|
-| Finding | "Looking for photos and videos on this computer." Nothing is sent. |
-| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many photos and videos, and the years they span. Each line has three choices: the whole family · only me and [organiser's name] · don't add. The owner confirmed that even the least technical relative is shown all three. |
+| Finding | "Looking for photos, videos and documents on this computer." Nothing is sent. |
+| Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many items of what kind, and the years they span. Each line has three choices: the whole family · only me and [organiser's name] · don't add. The owner confirmed that even the least technical relative is shown all three. |
 | One question | "Before anything is sent, should I show you what it is?" Two large choices; "Yes, ask me first" is the usual one and the larger. |
 | Home | The chosen collections, each with its report ready to review (or already sending, if the answer was "just add them"). |
 
@@ -186,7 +203,7 @@ The owner first described two modes, one for a relative with little feel for tec
 After either path the app sits in the tray and everything else is the same.
 
 - **Where it looks:** Pictures, Videos, Desktop, Documents, Downloads, the iCloud Photos folder if present, and other drives in the computer. It skips system and program folders.
-- **What counts as a collection:** a folder, with its sub-folders, that holds more than a handful of photos or videos after the ignore rules are applied. Small scatterings are not listed.
+- **What counts as a collection:** a folder, with its sub-folders, that holds more than a handful of photos, videos or documents after the ignore rules are applied. Small scatterings are not listed.
 - **Yes** makes the collection a watched folder. **No** is remembered, and that collection is not offered again.
 - **"Ask me first"** means each collection's report is shown for agreement before sending, and so are later batches of new files. **"Just add them"** means the app sends without showing the report first, and gives a short summary afterwards ("This week, 42 photos were added"). The answer becomes the starting setting for every folder, and can be changed later from the tray menu or per folder.
 - **Every day:** the app starts with the computer and brings the watched folders up to date at start-up and through the day.
@@ -242,7 +259,7 @@ A click opens the window. The menu is short:
 - Open Reliquary
 - One status line, the same words as above
 - Pause for an hour · Pause until tomorrow (or Resume)
-- Look for new photos now
+- Look for new things to add now
 
 There is no "Quit" (agreed by the owner). A relative who quits would silently stop being protected; pausing ends by itself.
 
@@ -387,7 +404,7 @@ No existing sync program found in the December survey has the report-and-agree s
 ## Open
 
 - **Everyday design:** review the notices and the problem messages in the mock-up.
-- **Looking inside large folders:** review in the mock-up; in particular whether the three "Worth a look" groups are the right ones.
+- **Looking inside large folders:** review the revised version in the mock-up; in particular whether the three "Worth a look" groups are the right ones.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
