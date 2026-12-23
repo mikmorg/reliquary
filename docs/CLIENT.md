@@ -131,7 +131,7 @@ The three are views of the same files. Something held back in one view is held b
 - **Names that suggest something personal**: tax, bank, payslip, passport, medical, insurance, passwords. Most useful for a folder the whole family will see.
 - **Saved from the internet or from messages**: things the person did not make themselves.
 
-A group appears only when it has something in it.
+A group appears only when it has something in it. These groups only point (agreed by the owner): the app never unticks anything because of its name, size or origin, even in a folder the whole family will see.
 
 **How it stays quick with thousands of files**
 
@@ -404,7 +404,7 @@ No existing sync program found in the December survey has the report-and-agree s
 ## Open
 
 - **Everyday design:** review the notices and the problem messages in the mock-up.
-- **Looking inside large folders:** review the revised version in the mock-up; in particular whether the three "Worth a look" groups are the right ones.
+- **Looking inside large folders:** review the revised version in the mock-up, including the list of words that suggest something personal.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
