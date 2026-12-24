@@ -1,0 +1,281 @@
+// The real window on the real engine and a real server, in a headless browser.
+//   cargo build -p reliquary-server -p reliquary-devbridge && node app/tests/ui.mjs [wide|narrow] [folder for screenshots]
+import { createRequire } from 'node:module';
+import { spawn, execFileSync } from 'node:child_process';
+import { deflateSync, crc32 } from 'node:zlib';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import assert from 'node:assert/strict';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const root = path.resolve(import.meta.dirname, '../..');
+const bin = (n) => path.join(root, 'target/debug', n);
+const wide = process.argv[2] !== 'narrow';
+const shots = process.argv[3];
+const base = wide ? 18460 : 18470;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reliquary-ui-'));
+const data = path.join(tmp, 'server');
+const kids = [];
+
+/** A colourful PNG large enough to count as a photo. */
+function png(seed) {
+  const [w, h] = [420, 300];
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  let r = seed * 7919 + 1;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      r = (r * 1103515245 + 12345) & 0x7fffffff;
+      const o = y * (w * 3 + 1) + 1 + x * 3;
+      raw[o] = (seed * 40 + x / 3 + (r & 15)) & 255;
+      raw[o + 1] = (seed * 90 + y / 2 + (r & 15)) & 255;
+      raw[o + 2] = (seed * 20 + (x + y) / 4) & 255;
+    }
+  const chunk = (t, d) => {
+    const b = Buffer.concat([Buffer.from(t), d]);
+    const n = Buffer.alloc(4); n.writeUInt32BE(d.length);
+    const c = Buffer.alloc(4); c.writeUInt32BE(crc32(b) >>> 0);
+    return Buffer.concat([n, b, c]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+function put(file, body, day = '2020-06-14') {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  const t = new Date(`${day}T12:00:00Z`);
+  fs.utimesSync(file, t, t);
+}
+const admin = (...a) => execFileSync(bin('reliquary'), ['--data', data, ...a], { encoding: 'utf8' });
+const invite = (...a) => admin('invite', ...a).match(/https?:\S+\/join\/\w+/)[0];
+async function up(url) {
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(url); return; } catch { await new Promise((r) => setTimeout(r, 50)); }
+  }
+  throw new Error(`${url} did not start`);
+}
+function serve() {
+  const k = spawn(bin('reliquary'), ['--data', data, 'serve'], { stdio: 'ignore' });
+  kids.push(k);
+  return k;
+}
+async function computer(name, port) {
+  const home = path.join(tmp, name);
+  for (const d of ['Pictures', 'Documents', 'Desktop', 'Videos', 'Downloads']) fs.mkdirSync(path.join(home, d), { recursive: true });
+  kids.push(spawn(bin('reliquary-devbridge'), [path.join(home, 'app'), home, path.join(root, 'app/ui'), String(port)], { stdio: 'inherit' }));
+  await up(`http://127.0.0.1:${port}/`);
+  return home;
+}
+
+let browser;
+const errors = [];
+async function windowOf(port) {
+  const page = await browser.newPage({ viewport: wide ? { width: 820, height: 900 } : { width: 390, height: 844 } });
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/40[04]/.test(m.text())) errors.push(m.text()); });
+  await page.goto(`http://127.0.0.1:${port}/`);
+  const u = {
+    page,
+    h: (t) => page.locator('h2', { hasText: t }).waitFor(),
+    b: (t) => page.getByRole('button', { name: t }).first().click(),
+    text: () => page.locator('#app').innerText(),
+    has: (t) => page.locator('#app').getByText(t).first().waitFor(),
+    /** The four numbers of the report, once they are these. */
+    async nums(want) {
+      for (let i = 0; ; i++) {
+        const got = (await page.locator('.rep .num').allInnerTexts()).slice(0, 4).join('/');
+        if (got === want) return;
+        if (i > 100) assert.equal(got, want);
+        await page.waitForTimeout(50);
+      }
+    },
+    async shot(n) {
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${n} scrolls sideways`);
+      if (shots) await page.screenshot({ path: path.join(shots, `${wide ? 'wide' : 'narrow'}-${n}.png`), fullPage: true });
+    },
+  };
+  return u;
+}
+
+try {
+  admin('init', '--url', `http://127.0.0.1:${base}`, '--organiser', 'Mike');
+  const toml = path.join(data, 'reliquary.toml');
+  fs.writeFileSync(toml, fs.readFileSync(toml, 'utf8').replace('127.0.0.1:8460"', `127.0.0.1:${base}"`).replace('keep_free_gb = 50', 'keep_free_gb = 0'));
+  let server = serve();
+  await up(`http://127.0.0.1:${base}/health`);
+  browser = await chromium.launch();
+
+  const maria = await computer('maria', base + 1);
+  for (let i = 0; i < 9; i++) put(path.join(maria, 'Pictures/2019 Beach', `IMG_${2041 + i}.png`), png(i), i < 5 ? '2019-07-14' : '2019-07-15');
+  for (let i = 0; i < 6; i++) put(path.join(maria, 'Pictures/Christmas/Eve', `eve ${i}.png`), png(20 + i), '2020-12-24');
+  put(path.join(maria, 'Pictures/Screenshot 2020.png'), png(50));
+  put(path.join(maria, 'Pictures/Thumbs.db'), 'x');
+  const papers = ['Tax return 2019.pdf', 'Bank statement.pdf', 'Recipes.docx', 'Family tree.xlsx'];
+  for (let i = 0; i < 14; i++) put(path.join(maria, 'Documents', i < 7 ? 'Letters' : 'Bills', `${i} ${papers[i % 4]}`), `paper ${i}`);
+
+  const m = await windowOf(base + 1);
+  // joining: a slip first, then the link inside a whole message
+  await m.h('Welcome');
+  await m.page.fill('input[name=link]', 'hello');
+  await m.b('Join the family archive');
+  await m.has('does not look like an invitation');
+  await m.page.fill('input[name=link]', `Open this: ${invite('Maria')} thanks`);
+  await m.b('Join the family archive');
+  await m.h("Hello, Maria. You're in.");
+  await m.b('Continue');
+  await m.shot('01-start');
+  await m.b('Look for my photos');
+  await m.h('We found these on your computer');
+  await m.shot('02-findings');
+  assert.deepEqual(await m.page.locator('.found b').allInnerTexts(), ['Pictures', 'Documents']);
+  assert.deepEqual(await m.page.locator('.found button[aria-pressed=true]').allInnerTexts(), ['The whole family', 'Only me and Mike']);
+  await m.b('Add 2 collections');
+  await m.h('should I show you what it is');
+  await m.shot('03-ask');
+  await m.b('Yes, ask me first');
+  await m.h('Family archive');
+  await m.page.waitForFunction(() => document.querySelectorAll('.card').length === 2 && document.body.innerText.split('The report is ready').length === 3);
+  await m.shot('04-home');
+
+  // the review
+  await m.b('See the report');
+  await m.h('Pictures: here is what would happen');
+  await m.nums('0/15/0/2');
+  await m.b('Show the folders inside');
+  await m.page.locator('li', { hasText: 'Christmas' }).locator('input').click();
+  await m.page.waitForFunction(() => document.querySelectorAll('.rep .num')[2].innerText === '6');
+  await m.b('Undo');
+  await m.page.waitForFunction(() => document.querySelectorAll('.rep .num')[2].innerText === '0');
+  await m.page.locator('li', { hasText: '2019 Beach' }).getByRole('button', { name: 'Look inside' }).click();
+  await m.h('2019 Beach');
+  await m.b('By kind of file');
+  await m.has('Pictures');
+  await m.shot('05-inside');
+  await m.page.locator('.card', { hasText: 'Pictures' }).getByRole('button', { name: 'Open' }).click();
+  await m.has('Showing 9 of 9');
+  assert.equal(await m.page.locator('label.line').count(), 3, 'everything, and two days');
+  await m.page.waitForFunction(() => [...document.querySelectorAll('.tile img')].filter((i) => i.naturalWidth > 0).length === 9);
+  await m.page.locator('.tile input').nth(2).click();
+  await m.page.locator('.tile.off').waitFor();
+  assert.equal(await m.page.locator('label.line input').first().evaluate((e) => e.indeterminate), true, 'a dash for partly held');
+  await m.shot('06-group');
+  await m.page.locator('.tile .pic').nth(3).click();
+  await m.page.waitForFunction(() => document.querySelector('.view img')?.naturalWidth > 0);
+  await m.b('Hold this one back');
+  await m.has('Put this one back');
+  await m.shot('07-look');
+  await m.b('Put this one back');
+  await m.has('Hold this one back');
+  await m.b('‹ Pictures');
+  await m.b('‹ Back');
+  await m.b('Back to the report');
+  await m.nums('0/14/1/2');
+  await m.has('IMG_2043.png in "2019 Beach"');
+  await m.shot('08-report');
+  await m.b('See why, or change it');
+  await m.page.locator('label', { hasText: 'Screenshots' }).locator('input').click();
+  await m.page.waitForTimeout(2200);
+  await m.b('‹ Back');
+  await m.nums('0/15/1/1');
+  await m.b('Add 15 items');
+  await m.h('15 items are safe at home');
+  await m.has('The whole family can see them now');
+  await m.shot('09-done');
+  await m.b('Done');
+
+  // documents come as a list, with their pointers
+  await m.b('See the report');
+  await m.has('Only you and Mike will be able to see these');
+  await m.b('Show the folders inside');
+  await m.page.locator('li', { hasText: 'Letters' }).getByRole('button', { name: 'Look inside' }).click();
+  await m.has('Names that suggest something personal');
+  await m.page.locator('.card', { hasText: 'Names that suggest' }).getByRole('button', { name: 'Open' }).click();
+  await m.page.locator('.frow').first().waitFor();
+  assert.equal(await m.page.locator('.frow').count(), 4);
+  await m.shot('10-list');
+  await m.b('‹ Back');
+  await m.b('Back to the report');
+  await m.b('Add 14 items');
+  await m.h('14 items are safe at home');
+  await m.b('Done');
+
+  // something new waits; something lost is pointed out and comes back
+  put(path.join(maria, 'Pictures/new one.png'), png(70));
+  await m.has('1 waiting for your OK');
+  const sum = fs.readFileSync(path.join(maria, 'Pictures/Christmas/Eve/eve 3.png'));
+  fs.rmSync(path.join(maria, 'Pictures/Christmas'), { recursive: true });
+  await m.has('The whole folder "Christmas" is no longer on this computer');
+  await m.shot('11-vanished');
+  await m.b('Get it back');
+  await m.h('Where should they go?');
+  await m.shot('12-where');
+  await m.b('Put them back where they were');
+  await m.h('6 items are back');
+  await m.shot('13-got');
+  assert.deepEqual(fs.readFileSync(path.join(maria, 'Pictures/Christmas/Eve/eve 3.png')), sum);
+  await m.b('Done');
+
+  // finding by name, also what never left
+  await m.b('Get something back');
+  await m.page.locator('#q').pressSequentially('tax ret', { delay: 25 });
+  await m.page.waitForFunction(() => document.querySelectorAll('#results .frow').length > 2);
+  assert.equal(await m.page.evaluate(() => document.activeElement.id), 'q', 'typing is not interrupted');
+  await m.shot('14-search');
+  await m.page.fill('#q', 'IMG_2043');
+  await m.has('Held back by you, so never sent');
+  await m.page.fill('#q', 'nothing like this');
+  await m.has('Nothing at home matches');
+  await m.page.fill('#q', 'IMG_2044');
+  await m.page.locator('#results .link').click();
+  await m.b('Ask for this to be removed');
+  await m.b('Ask to remove');
+  await m.has('You have asked for this to be removed');
+  await m.shot('15-item');
+  for (let i = 0; !admin('todo').includes('IMG_2044'); i++) { assert.ok(i < 100, 'the request arrives'); await m.page.waitForTimeout(50); }
+  admin('no', '1', 'It is a lovely picture');
+
+  // the archive cannot be reached
+  server.kill();
+  await m.page.goto(`http://127.0.0.1:${base + 1}/`);
+  await m.has("Can't reach the family archive since");
+  await m.shot('16-offline');
+  server = serve();
+  await m.page.waitForFunction(() => !document.body.innerText.includes("Can't reach"));
+
+  // more, stop watching
+  await m.page.locator('.card', { hasText: 'Documents' }).getByRole('button', { name: 'More' }).click();
+  await m.shot('17-more');
+  await m.b('Stop watching');
+  await m.page.locator('.acts').getByRole('button', { name: 'Stop watching' }).click();
+  await m.page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+
+  // a new computer
+  const link = invite('Maria', '--new-computer');
+  await computer('maria2', base + 2);
+  const n = await windowOf(base + 2);
+  await n.page.fill('input[name=link]', link);
+  await n.b('Join the family archive');
+  await n.h('Hello, Maria. Nearly there.');
+  await n.shot('18-waiting');
+  admin('yes', '2');
+  await n.h('Welcome back, Maria.');
+  await n.shot('19-newpc');
+  await n.b('Put my things on this computer');
+  await n.h('are back');
+  await n.b('Done');
+  assert.equal(fs.readdirSync(path.join(tmp, 'maria2/Pictures/2019 Beach')).length, 8);
+  await n.shot('20-newhome');
+
+  assert.deepEqual(errors, []);
+  console.log(`${wide ? 'wide' : 'narrow'}: all of it works`);
+} catch (e) {
+  console.error('FAILED', e.message, (e.stack.match(/ui\.mjs:\d+/g) || []).join(' '));
+  if (errors.length) console.error('page errors:', errors);
+  if (browser) for (const c of browser.contexts()) for (const p of c.pages()) console.error('--- window:\n' + (await p.locator('body').innerText().catch(() => '')).slice(0, 1500));
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+  for (const k of kids) k.kill('SIGKILL');
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

@@ -139,7 +139,7 @@ fn folder_row(r: &Row) -> rusqlite::Result<Folder> {
 
 /// Folders being watched, oldest first.
 pub fn folders(c: &Connection) -> Result<Vec<Folder>> {
-    Ok(c.prepare_cached(&format!("SELECT {FCOLS} FROM folders WHERE stopped=0 ORDER BY created,name"))?.query_map([], folder_row)?.collect::<Result<_, _>>()?)
+    Ok(c.prepare_cached(&format!("SELECT {FCOLS} FROM folders WHERE stopped=0 ORDER BY rowid"))?.query_map([], folder_row)?.collect::<Result<_, _>>()?)
 }
 pub fn folder(c: &Connection, id: &str) -> Result<Folder> {
     c.query_row(&format!("SELECT {FCOLS} FROM folders WHERE id=?1"), [id], folder_row)
