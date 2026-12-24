@@ -10,7 +10,7 @@ name = "reliquary-app"
 path = "src/main.rs"
 
 [build-dependencies]
-tauri-build = "2.8"
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 reliquary-client.workspace = true

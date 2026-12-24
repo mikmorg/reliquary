@@ -246,11 +246,19 @@ async fn tokio_sleep(d: Duration) {
 
 // ---------------------------------------------------------------- starting
 
+/// Apart from where the program itself is installed (on Windows that is
+/// `AppData\Local\Reliquary`), so that updating or removing it cannot touch this.
 fn data_dir() -> PathBuf {
-    std::env::var_os("RELIQUARY_APP_DATA").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("Reliquary"))
+    std::env::var_os("RELIQUARY_APP_DATA").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("app.reliquary.family").join("engine"))
 }
 
 fn main() {
+    // for the installer's own test: say which invitation was found, and stop
+    if std::env::args().any(|a| a == "--show-invitation") {
+        let found = invitation(&std::env::args().collect::<Vec<_>>()).and_then(|t| net::parse_invite(&t));
+        let _ = std::fs::write(std::env::temp_dir().join("reliquary-invitation.txt"), format!("{found:?}"));
+        return;
+    }
     let told = Arc::new(AtomicBool::new(false));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {

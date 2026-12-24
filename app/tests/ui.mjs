@@ -16,6 +16,9 @@ const shots = process.argv[3];
 const base = wide ? 18460 : 18470;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reliquary-ui-'));
 const data = path.join(tmp, 'server');
+// RELIQUARY_WINE=1 runs the Windows engine instead, under Wine
+const wine = !!process.env.RELIQUARY_WINE;
+const local = (p) => (wine ? 'Z:' + p.replaceAll('/', '\\') : p);
 const kids = [];
 
 /** A colourful PNG large enough to count as a photo. */
@@ -49,7 +52,7 @@ function put(file, body, day = '2020-06-14') {
 const admin = (...a) => execFileSync(bin('reliquary'), ['--data', data, ...a], { encoding: 'utf8' });
 const invite = (...a) => admin('invite', ...a).match(/https?:\S+\/join\/\w+/)[0];
 async function up(url) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 600; i++) {
     try { await fetch(url); return; } catch { await new Promise((r) => setTimeout(r, 50)); }
   }
   throw new Error(`${url} did not start`);
@@ -62,7 +65,9 @@ function serve() {
 async function computer(name, port) {
   const home = path.join(tmp, name);
   for (const d of ['Pictures', 'Documents', 'Desktop', 'Videos', 'Downloads']) fs.mkdirSync(path.join(home, d), { recursive: true });
-  kids.push(spawn(bin('reliquary-devbridge'), [path.join(home, 'app'), home, path.join(root, 'app/ui'), String(port)], { stdio: 'inherit' }));
+  const args = [local(path.join(home, 'app')), local(home), local(path.join(root, 'app/ui')), String(port)];
+  const exe = path.join(root, 'target/x86_64-pc-windows-gnu/release/reliquary-devbridge.exe');
+  kids.push(wine ? spawn('wine64', [exe, ...args], { stdio: ['ignore', 'inherit', 'ignore'], env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin:/usr/lib/wine', DISPLAY: process.env.DISPLAY, WINEPREFIX: process.env.WINEPREFIX, WINEDEBUG: '-all' } }) : spawn(bin('reliquary-devbridge'), args, { stdio: 'inherit' }));
   await up(`http://127.0.0.1:${port}/`);
   return home;
 }
