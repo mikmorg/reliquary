@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/common", "crates/server", "crates/client", "crates/devbridge"]
+members = ["crates/common", "crates/server", "crates/client", "crates/devbridge", "app/src-tauri"]
 default-members = ["crates/common", "crates/server", "crates/client", "crates/devbridge"]
 exclude = ["spikes"]
 

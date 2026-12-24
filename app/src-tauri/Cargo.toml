@@ -1,0 +1,27 @@
+[package]
+name = "reliquary-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Keeps the family's photos, videos and papers safe at home"
+
+[[bin]]
+name = "reliquary-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+reliquary-client.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+dirs = "6"
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "2.8"
+tauri-plugin-autostart = "2.7"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "zip"] }
+tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
+tauri-plugin-deep-link = "2.6"
+tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.7"

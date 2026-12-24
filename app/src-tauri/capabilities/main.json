@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The window may talk to the engine and hear from it. Everything else goes through the engine.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

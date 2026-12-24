@@ -1,0 +1,335 @@
+// No console window beside the app on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! The desktop shell around the engine: one window, the icon by the clock,
+//! notices, starting with the computer, and updating itself.
+
+use reliquary_client::discover::Places;
+use reliquary_client::engine::{Engine, Tuning};
+use reliquary_client::net;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, image::Image};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_deep_link::DeepLinkExt as _;
+use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_notification::NotificationExt as _;
+use tauri_plugin_opener::OpenerExt as _;
+
+type Eng = Arc<Engine>;
+
+/// Started by the computer, not by a person: stay by the clock.
+const QUIET: &str = "--quiet";
+
+// ---------------------------------------------------------------- what the window may ask
+
+#[tauri::command]
+async fn call(e: State<'_, Eng>, what: String, args: Value) -> Result<Value, String> {
+    let e = e.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || e.call(&what, args)).await.map_err(|_| "Something went wrong.".to_string())?
+}
+
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Option<PathBuf> {
+    tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Choose a folder").blocking_pick_folder()?.into_path().ok()).await.ok()?
+}
+
+/// Open a watched file in its usual program, or the place things were put
+/// back to. The engine names the path; the window never does.
+#[tauri::command]
+async fn open_item(app: AppHandle, e: State<'_, Eng>, args: Value) -> Result<(), String> {
+    let p: PathBuf = serde_json::from_value(e.call("open", args)?).map_err(|_| "Nothing to open.".to_string())?;
+    app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|_| "It could not be opened.".into())
+}
+
+// ---------------------------------------------------------------- the window
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let r = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Reliquary")
+        .inner_size(820.0, 760.0)
+        .min_inner_size(360.0, 480.0)
+        .center()
+        .build();
+    if let Err(e) = r {
+        eprintln!("window: {e}");
+    }
+}
+
+fn tell(app: &AppHandle, text: &str) {
+    let _ = app.notification().builder().title("Reliquary").body(text).show();
+}
+
+// ---------------------------------------------------------------- the icon by the clock
+
+struct Tray {
+    icon: TrayIcon,
+    line: MenuItem<tauri::Wry>,
+    hour: MenuItem<tauri::Wry>,
+    tomorrow: MenuItem<tauri::Wry>,
+}
+
+fn picture(k: &str) -> Image<'static> {
+    let b: &[u8] = match k {
+        "moving" => include_bytes!("../icons/tray-moving.png"),
+        "wait" => include_bytes!("../icons/tray-wait.png"),
+        "warning" => include_bytes!("../icons/tray-warning.png"),
+        "paused" => include_bytes!("../icons/tray-paused.png"),
+        _ => include_bytes!("../icons/tray-calm.png"),
+    };
+    Image::from_bytes(b).expect("icon")
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<Tray> {
+    // There is no "Quit": someone who quits would silently stop being protected.
+    let open = MenuItem::with_id(app, "open", "Open Reliquary", true, None::<&str>)?;
+    let line = MenuItem::with_id(app, "line", "Starting…", false, None::<&str>)?;
+    let hour = MenuItem::with_id(app, "hour", "Pause for an hour", true, None::<&str>)?;
+    let tomorrow = MenuItem::with_id(app, "tomorrow", "Pause until tomorrow", true, None::<&str>)?;
+    let look = MenuItem::with_id(app, "look", "Look for new things to add now", true, None::<&str>)?;
+    let gap = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(app, &[&open, &gap()?, &line, &gap()?, &hour, &tomorrow, &look])?;
+    let icon = TrayIconBuilder::with_id("main")
+        .icon(picture("calm"))
+        .tooltip("Reliquary")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| {
+            let e = app.state::<Eng>();
+            let paused = || e.call("status", json!({})).is_ok_and(|s| s["paused"] == true);
+            match ev.id().as_ref() {
+                "open" => show(app),
+                "hour" if paused() => drop(e.call("resume", json!({}))),
+                "hour" => drop(e.call("pause", json!({"until": "hour"}))),
+                "tomorrow" => drop(e.call("pause", json!({"until": "tomorrow"}))),
+                "look" => {
+                    show(app);
+                    let app = app.clone();
+                    // a window that has only just been made needs a moment to listen
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(900));
+                        let _ = app.emit("look", ());
+                    });
+                }
+                _ => {}
+            }
+        })
+        .on_tray_icon_event(|t, ev| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                show(t.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(Tray { icon, line, hour, tomorrow })
+}
+
+/// Keep the icon and its menu saying how things are.
+fn keep_tray(app: AppHandle, e: Eng, t: Tray) {
+    std::thread::spawn(move || {
+        let mut last = (String::new(), String::new(), false);
+        loop {
+            if let Ok(s) = e.call("status", json!({})) {
+                let now = (s["tray"]["k"].as_str().unwrap_or("calm").to_string(), s["tray"]["text"].as_str().unwrap_or("").to_string(), s["paused"] == true);
+                if now != last {
+                    if now.0 != last.0 {
+                        let _ = t.icon.set_icon(Some(picture(&now.0)));
+                    }
+                    let _ = t.icon.set_tooltip(Some(&now.1));
+                    let _ = t.line.set_text(&now.1);
+                    let _ = t.hour.set_text(if now.2 { "Resume" } else { "Pause for an hour" });
+                    let _ = t.tomorrow.set_enabled(!now.2);
+                    last = now;
+                }
+            }
+            if let Some(n) = e.take_notice() {
+                tell(&app, &n);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+// ---------------------------------------------------------------- the invitation
+
+/// The installer or AppImage carries the invitation in its name, and an
+/// invitation page can open the app with a `reliquary://` link.
+fn invitation(args: &[String]) -> Option<String> {
+    let mut from: Vec<String> = args.iter().filter(|a| a.contains("/join/")).cloned().collect();
+    from.extend(std::env::var("APPIMAGE").ok());
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(b) = std::fs::read(exe.with_file_name("invite.txt")) {
+            // written by the installer as UTF-16
+            let wide: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            from.push(String::from_utf16_lossy(&wide));
+            from.push(String::from_utf8_lossy(&b).into_owned());
+        }
+    }
+    from.into_iter().find(|t| net::parse_invite(t).is_some())
+}
+
+/// Join with it, unless this computer belongs to the archive already.
+fn accept_invitation(app: &AppHandle, text: String) {
+    let (app, e) = (app.clone(), app.state::<Eng>().inner().clone());
+    std::thread::spawn(move || {
+        let state = |e: &Eng| e.call("status", json!({})).ok().and_then(|s| s["state"].as_str().map(String::from)).unwrap_or_default();
+        for _ in 0..20 {
+            if !matches!(state(&e).as_str(), "new" | "disconnected") {
+                return;
+            }
+            match e.call("join", json!({"link": text})) {
+                Ok(_) => {
+                    let _ = app.emit("joined", ());
+                    return;
+                }
+                // no connection yet, perhaps; the window shows where to paste the link meanwhile
+                Err(_) => std::thread::sleep(Duration::from_secs(15)),
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------- updates
+
+/// The public half of the key that updates are signed with, fixed when the
+/// app is built. Whatever the server offers, nothing else is installed.
+const UPDATE_KEY: Option<&str> = option_env!("RELIQUARY_UPDATE_KEY");
+
+fn keep_updated(app: AppHandle, e: Eng) {
+    use tauri_plugin_updater::UpdaterExt;
+    let Some(key) = UPDATE_KEY.filter(|k| !k.is_empty()) else { return };
+    tauri::async_runtime::spawn(async move {
+        tokio_sleep(Duration::from_secs(60)).await;
+        loop {
+            if let Some(url) = e.server() {
+                let r: anyhow::Result<bool> = async {
+                    let at = format!("{url}/update/{{{{target}}}}/{{{{arch}}}}/{{{{current_version}}}}");
+                    let u = app.updater_builder().endpoints(vec![at.parse()?])?.pubkey(key).build()?;
+                    let Some(up) = u.check().await? else { return Ok(false) };
+                    let bytes = up.download(|_, _| {}, || {}).await?;
+                    // not under someone's hands
+                    while app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                        tokio_sleep(Duration::from_secs(30)).await;
+                    }
+                    e.shut_down();
+                    up.install(bytes)?;
+                    Ok(true)
+                }
+                .await;
+                match r {
+                    Ok(true) => app.restart(),
+                    Ok(false) => e.note_update_failing(false),
+                    Err(x) => {
+                        eprintln!("update: {x:#}");
+                        e.note_update_failing(true);
+                    }
+                }
+            }
+            tokio_sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+async fn tokio_sleep(d: Duration) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(d)).await;
+}
+
+// ---------------------------------------------------------------- starting
+
+fn data_dir() -> PathBuf {
+    std::env::var_os("RELIQUARY_APP_DATA").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("Reliquary"))
+}
+
+fn main() {
+    let told = Arc::new(AtomicBool::new(false));
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            show(app);
+            if let Some(i) = invitation(&args) {
+                accept_invitation(app, i);
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![QUIET])))
+        .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, out| {
+            // thumb://localhost/f%2F12%2F320
+            let e = ctx.app_handle().state::<Eng>().inner().clone();
+            let p = req.uri().path().replace("%2F", "/").replace("%2f", "/");
+            std::thread::spawn(move || {
+                let v: Vec<&str> = p.trim_matches('/').split('/').collect();
+                let img = match v[..] {
+                    [k @ ("f" | "o"), id, side] => id.parse().ok().zip(side.parse().ok()).and_then(|(i, s)| e.thumb(k, i, s)),
+                    _ => None,
+                };
+                let r = tauri::http::Response::builder();
+                out.respond(match img {
+                    Some(b) => r.header("Content-Type", "image/jpeg").body(b).unwrap(),
+                    None => r.status(404).body(vec![]).unwrap(),
+                });
+            });
+        })
+        .invoke_handler(tauri::generate_handler![call, pick_folder, open_item])
+        .setup(move |app| {
+            let e: Eng = Arc::new(Engine::start(&data_dir(), Places::real(), Tuning::default())?);
+            app.manage(e.clone());
+            let h = app.handle().clone();
+            // Linux without a tray still gets a window; the engine works either way.
+            match tray(&h) {
+                Ok(t) => keep_tray(h.clone(), e.clone(), t),
+                Err(x) => eprintln!("tray: {x}"),
+            }
+            if !cfg!(debug_assertions) {
+                let _ = app.autolaunch().enable();
+                #[cfg(target_os = "linux")]
+                let _ = app.deep_link().register_all();
+            }
+            let hh = h.clone();
+            app.deep_link().on_open_url(move |ev| {
+                show(&hh);
+                if let Some(u) = ev.urls().first() {
+                    accept_invitation(&hh, u.to_string());
+                }
+            });
+            let args: Vec<String> = std::env::args().collect();
+            if let Some(i) = invitation(&args) {
+                accept_invitation(&h, i);
+            }
+            keep_updated(h.clone(), e);
+            if !args.iter().any(|a| a == QUIET) {
+                show(&h);
+            }
+            Ok(())
+        })
+        .on_window_event(move |w, ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
+                api.prevent_close();
+                let _ = w.hide();
+                let note = data_dir().join("told-about-tray");
+                if !told.swap(true, Relaxed) && !note.exists() {
+                    tell(w.app_handle(), "Reliquary keeps working down here. Closing the window does not stop it.");
+                    let _ = std::fs::write(note, "");
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("starting")
+        .run(|app, ev| match ev {
+            tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            tauri::RunEvent::Exit => app.state::<Eng>().shut_down(),
+            _ => {}
+        });
+}
