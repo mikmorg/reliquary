@@ -327,6 +327,7 @@ Most of the family's phones are iPhones and every iPhone owner has a Windows com
 5. Take a new photo on the phone. How long until it appears on the PC?
 6. Note how much disk space the folder takes.
 7. Before the download finishes, copy a not-yet-downloaded photo elsewhere with File Explorer. Does it download on demand or fail?
+8. Copy a test picture from the PC into the iCloud Photos folder. Does it appear on the phone? (The design assumes so, and therefore never puts returned files there.)
 
 Pass: the counts agree to within a handful, the files are full size, and a new photo arrives within an hour.
 
@@ -428,11 +429,11 @@ A changed file is kept as a new item and the old one stays (see "Computer: watch
 
 ### A folder that has vanished
 
-If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe at home. If you deleted it on purpose, there is nothing to do." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
+Agreed by the owner. If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe at home. If you deleted it on purpose, there is nothing to do." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
 
 ### A new computer
 
-The old one has died, been stolen or been replaced. There is no password, so the organiser sends a new invitation for the **same person**. The app opens with "Welcome back, Maria" and offers:
+The old one has died, been stolen or been replaced. There is no password, so the organiser sends a new invitation for the **same person**. Once the organiser has confirmed the computer (below), the app opens with "Welcome back, Maria" and offers:
 
 - **Put my things on this computer**, in the same folders as before. Things from a drive this computer does not have go in Pictures or Documents, and the screen says so. iCloud photos are left to iCloud, which brings them by itself.
 - **Let me choose**, which opens the screen above.
@@ -440,7 +441,7 @@ The old one has died, been stolen or been replaced. There is no password, so the
 
 The folders are then watched again, with the same sharing choice, held-back items and settings.
 
-**Risk to decide on:** whoever opens that invitation can fetch everything the person ever added, including what only they and the organiser may see. Proposed: the invitation works once and expires within a day; the first use shows the organiser which computer it was and waits for their confirmation before anything is returned. The organiser is asked at the same time whether to disconnect the old computer.
+**Confirming it is really them (agreed by the owner).** Whoever opens that invitation could otherwise fetch everything the person ever added, including what only they and the organiser may see. So the invitation works once and expires within a day, and nothing is listed or returned until the organiser has confirmed the computer. Meanwhile the app says: "This computer is new to the family archive, so the family organiser has been asked to confirm that it is yours. Your things are safe at home." A notice says when it is done. The organiser is asked at the same time whether to disconnect the old computer.
 
 ### Asking for something to be removed
 
@@ -471,7 +472,7 @@ No existing sync program found in the December survey has the report-and-agree s
 
 - **Everyday design:** review the notices and the problem messages in the mock-up.
 - **Looking inside large folders:** review the revised version in the mock-up, including the list of words that suggest something personal.
-- **Getting something back:** review in the mock-up. Two points need the owner's decision: whether a vanished folder should be pointed out without being asked, and how a new computer is confirmed as belonging to the same person (both under "Getting something back").
+- **Getting something back:** review in the mock-up.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
