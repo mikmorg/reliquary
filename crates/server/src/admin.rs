@@ -177,6 +177,7 @@ pub fn todo(data: &Path) -> Result<String> {
     Ok(s)
 }
 
+#[allow(clippy::type_complexity)]
 fn open_request(c: &Connection, id: i64) -> Result<(String, i64, Option<i64>, Option<String>, Vec<i64>)> {
     let (kind, state, p, k, f, l): (String, String, i64, Option<i64>, Option<String>, String) = c
         .query_row("SELECT kind,state,person,computer,folder,ids FROM requests WHERE id=?1", [id], |r| {

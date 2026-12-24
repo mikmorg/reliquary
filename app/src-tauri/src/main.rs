@@ -167,14 +167,13 @@ fn keep_tray(app: AppHandle, e: Eng, t: Tray) {
 fn invitation(args: &[String]) -> Option<String> {
     let mut from: Vec<String> = args.iter().filter(|a| a.contains("/join/")).cloned().collect();
     from.extend(std::env::var("APPIMAGE").ok());
-    if let Ok(exe) = std::env::current_exe() {
-        if let Ok(b) = std::fs::read(exe.with_file_name("invite.txt")) {
+    if let Ok(exe) = std::env::current_exe()
+        && let Ok(b) = std::fs::read(exe.with_file_name("invite.txt")) {
             // written by the installer as UTF-16
             let wide: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             from.push(String::from_utf16_lossy(&wide));
             from.push(String::from_utf8_lossy(&b).into_owned());
         }
-    }
     from.into_iter().find(|t| net::parse_invite(t).is_some())
 }
 

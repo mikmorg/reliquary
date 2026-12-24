@@ -14,14 +14,13 @@ pub fn taken(p: &Path, name: &str) -> Option<i64> {
     let f = File::open(p).ok()?;
     let ex = exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok()?;
     for tag in [exif::Tag::DateTimeOriginal, exif::Tag::DateTimeDigitized] {
-        if let Some(exif::Value::Ascii(v)) = ex.get_field(tag, exif::In::PRIMARY).map(|f| &f.value) {
-            if let Some(d) = v.first().and_then(|b| exif::DateTime::from_ascii(b).ok()) {
+        if let Some(exif::Value::Ascii(v)) = ex.get_field(tag, exif::In::PRIMARY).map(|f| &f.value)
+            && let Some(d) = v.first().and_then(|b| exif::DateTime::from_ascii(b).ok()) {
                 let d = chrono::NaiveDate::from_ymd_opt(d.year as i32, d.month as u32, d.day as u32)?.and_hms_opt(d.hour as u32, d.minute as u32, d.second as u32)?;
                 let t = d.and_utc().timestamp();
                 // cameras with a flat battery say 1970 or 2000-01-01
                 return (t > 0).then_some(t);
             }
-        }
     }
     None
 }

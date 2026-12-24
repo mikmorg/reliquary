@@ -12,7 +12,7 @@ It needs a Linux machine or container with the archive's disk, and your existing
 export RELIQUARY_DIR=/srv/reliquary            # on the archive's disk
 sudo install -d -o 8460 -m 700 $RELIQUARY_DIR
 docker compose -f deploy/compose.yaml build
-docker compose -f deploy/compose.yaml run --rm reliquary reliquary init --url https://archive.example.org --organiser Mike
+docker compose -f deploy/compose.yaml run --rm reliquary reliquary init --url https://archive.example.org --organiser "Your name"
 docker compose -f deploy/compose.yaml up -d
 alias reliquary='docker exec -it reliquary reliquary'
 ```
@@ -79,6 +79,8 @@ This makes the Windows installer and the Linux AppImage and prints the command t
 | Edit the family-wide skip rules | `reliquary rules` |
 | Copy someone's files out | `reliquary get "Maria" --to /some/folder`, with `--as-of 2026-12-01` or `--folder Pictures` if wanted |
 | Check every stored file | `reliquary verify` |
+
+With Docker, `get` can only write inside the data directory: use `--to /var/lib/reliquary/out`, find the files in `$RELIQUARY_DIR/out`, and delete that folder afterwards.
 
 - **Confirming a new computer matters.** Whoever opens that invitation gets everything the person ever added. Ask the person themselves, by voice, before you say yes.
 - **A thirtieth of the archive is re-read every day** and compared with its fingerprint. If something is damaged you are told, and the computer it came from sends it again by itself if it still has it.

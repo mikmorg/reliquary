@@ -92,11 +92,10 @@ pub fn unpack(e: &Inner, archives: &[PathBuf], to: &Path) -> Result<u64> {
     }
     let n = files.len() as u64;
     for (rel, p) in files {
-        if let Some(t) = date_for(&taken, &rel).filter(|t| *t > 0) {
-            if let Ok(f) = File::options().write(true).open(&p) {
+        if let Some(t) = date_for(&taken, &rel).filter(|t| *t > 0)
+            && let Ok(f) = File::options().write(true).open(&p) {
                 let _ = f.set_modified(UNIX_EPOCH + Duration::from_secs(t as u64));
             }
-        }
     }
     Ok(n)
 }
@@ -113,11 +112,10 @@ fn one(e: &Inner, name: &str, size: u64, r: &mut dyn Read, to: &Path, taken: &mu
     if rel.to_lowercase().ends_with(".json") {
         if size < 1_000_000 {
             let mut s = String::new();
-            if r.read_to_string(&mut s).is_ok() {
-                if let Some(t) = serde_json::from_str::<serde_json::Value>(&s).ok().and_then(|v| v["photoTakenTime"]["timestamp"].as_str().and_then(|t| t.parse().ok())) {
+            if r.read_to_string(&mut s).is_ok()
+                && let Some(t) = serde_json::from_str::<serde_json::Value>(&s).ok().and_then(|v| v["photoTakenTime"]["timestamp"].as_str().and_then(|t| t.parse().ok())) {
                     taken.insert(rel, t);
                 }
-            }
         }
         return Ok(());
     }
@@ -155,11 +153,10 @@ fn date_for(taken: &HashMap<String, i64>, rel: &str) -> Option<i64> {
         return Some(*t);
     }
     let edited = rel.replacen("-edited.", ".", 1);
-    if edited != rel {
-        if let Some(t) = date_for(taken, &edited) {
+    if edited != rel
+        && let Some(t) = date_for(taken, &edited) {
             return Some(t);
         }
-    }
     taken.iter().find(|(k, _)| {
         let k = k.trim_end_matches(".json");
         k.len() >= rel.len().min(40) && (k.starts_with(rel) || (rel.starts_with(k) && k.len() > 40))

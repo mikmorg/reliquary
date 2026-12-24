@@ -76,7 +76,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **Cohesion:** the owner does not want several tools joined together; relatives should deal with one thing.
 - **Nextcloud:** not set up, and judged too difficult for non-technical relatives.
 
-## Still open
+## Built
 
-- **Direction.** Two candidates were on the table: (A) Immich, which the owner already runs, with one shared "Family" album as the place everyone adds to; (C) a small purpose-built app. The owner has not chosen in so many words, but the desktop behaviour asked for above is not something the Immich apps do, so the desktop client is being designed as purpose-built (`docs/CLIENT.md`). What sits behind it on the server is undecided, and the owner has said to leave Immich and presentation aside for now. The Immich trial (`docs/TRIAL-immich-family-album.md`) is on hold.
-- **Phone photos by way of the computer.** Which routes to build (iCloud Photos on Windows, Google Photos export, cable), and in what order. Phone apps themselves are deferred.
+- On 2026-12-24 the owner said "build everything". The app and its server were built purpose-made, in this repository, on that instruction. This settled the earlier question of Immich or a purpose-built app for collection; Immich and presentation stay set aside.
+- What is built, what is not yet proven and what the owner still has to decide are at the end of `docs/CLIENT.md`.

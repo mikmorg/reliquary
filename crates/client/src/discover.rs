@@ -114,7 +114,7 @@ impl Tally {
     fn what(&self) -> String {
         let mut v = vec![(self.pictures, "photos"), (self.videos, "videos"), (self.documents, "documents")];
         v.retain(|x| x.0 * 20 >= self.all().max(1));
-        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.sort_by_key(|x| std::cmp::Reverse(x.0));
         let w: Vec<_> = v.iter().map(|x| x.1).collect();
         let n = self.all();
         let about = if n >= 1000 { n / 100 * 100 } else if n >= 100 { n / 10 * 10 } else { n };

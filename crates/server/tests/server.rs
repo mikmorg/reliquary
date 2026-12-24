@@ -92,7 +92,7 @@ impl Pc<'_> {
             assert_eq!(self.patch(&loc, 0, body).status(), 204);
         }
         let a = self.see(folder, path, &h, 100);
-        assert_eq!(a.safe, [h.clone()]);
+        assert_eq!(a.safe, std::slice::from_ref(&h));
         h
     }
     fn see(&self, folder: &str, path: &str, h: &str, mtime: i64) -> SightingsAnswer {
@@ -143,7 +143,7 @@ fn uploads_resume_and_are_checked() {
     let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
     let h = hash_bytes(&body);
     assert!(pc.held(&h).is_none());
-    assert_eq!(pc.see("f1", "a.bin", &h, 1).missing, [h.clone()], "nothing is safe before it has arrived");
+    assert_eq!(pc.see("f1", "a.bin", &h, 1).missing, std::slice::from_ref(&h), "nothing is safe before it has arrived");
     let r = pc.create(&body, &h);
     assert_eq!(r.status(), 201);
     let loc = r.headers()["location"].to_str().unwrap().to_string();
@@ -193,7 +193,7 @@ fn people_see_only_what_they_should() {
     assert_eq!(dad.post("/api/v1/requests", json!({"kind": "remove", "ids": ids})).status(), 404);
     assert!(dad.mine().items.is_empty());
     // the same content seen by Dad becomes his too, without an upload
-    assert_eq!(dad.see("d1", "copy.jpg", &beach, 1).safe, [beach.clone()]);
+    assert_eq!(dad.see("d1", "copy.jpg", &beach, 1).safe, std::slice::from_ref(&beach));
     assert_eq!(dad.fetch(&beach).bytes().unwrap().as_ref(), b"beach");
     // part of a file, for carrying on after an interruption
     let r = maria.req("GET", &format!("/api/v1/content/{beach}")).header("Range", "bytes=2-").send().unwrap();

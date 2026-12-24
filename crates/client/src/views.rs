@@ -115,7 +115,7 @@ fn special<'a>(v: &[&'a Entry], which: &str) -> Vec<&'a Entry> {
                 return vec![];
             }
             let mut b = v.to_vec();
-            b.sort_by(|x, y| y.size.cmp(&x.size));
+            b.sort_by_key(|x| std::cmp::Reverse(x.size));
             b.truncate(20);
             b
         }
@@ -157,7 +157,7 @@ fn kinds(v: &[&Entry]) -> String {
 pub fn card(title: &str, sel: Value, v: &[&Entry]) -> Value {
     let held = v.iter().filter(|e| e.tick == Tick::Held).count();
     let safe = v.iter().filter(|e| e.tick == Tick::Safe).count();
-    let samples: Vec<i64> = if mostly_visual(v) { (0..5.min(v.len())).map(|i| v[i * (v.len() - 1) / 4.max(1)].id).collect() } else { vec![] };
+    let samples: Vec<i64> = if mostly_visual(v) { (0..5.min(v.len())).map(|i| v[i * (v.len() - 1) / 4].id).collect() } else { vec![] };
     json!({
         "title": title, "sel": sel, "n": v.len(), "bytes": v.iter().map(|e| e.size).sum::<u64>(), "held": held, "locked": safe == v.len(),
         "free": v.len() - safe, "kinds": kinds(v), "samples": samples, "missing": v.iter().filter(|e| e.missing).count(),

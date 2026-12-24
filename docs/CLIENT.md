@@ -1,8 +1,8 @@
 # The Reliquary client: what a relative installs
 
-- **Status:** Draft design, revised on 2026-12-22 on the owner's direction. For the owner's review. Follows `docs/BRIEF.md`.
-- **Phones:** phone apps are deferred indefinitely (they need paid developer accounts). The work is on the desktop app, which also collects phone photos by way of the phone's cloud.
-- **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is skipped out). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
+- **Status:** Built. The owner's own words are in `docs/BRIEF.md`; details marked "proposed design" were not each confirmed by the owner and can still change. See "Where this stands" at the end.
+- **Phones:** phone apps are deferred indefinitely (they need paid developer accounts). The desktop app also collects phone photos by way of the phone's cloud.
+- **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is skipped). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
 - **Mock-up:** a clickable prototype of the desktop app exists as a private artifact (link in the session of this date). It shows the first run, the sharing choice, the report and holding back. Example names, folders and numbers only.
 
 ## Aim
@@ -239,7 +239,7 @@ Underneath: a small background service that starts at sign-in, with a tray icon,
 
 ## Everyday: tray, notices and problems
 
-Proposed design. The owner has agreed that the tray menu has no "Quit"; the rest is still to be reviewed. It is shown in the mock-up, including a "Show a situation" control for the problem cases.
+Proposed design. The owner has agreed that the tray menu has no "Quit". It is shown in the mock-up, including a "Show a situation" control for the problem cases.
 
 ### The tray icon
 
@@ -458,7 +458,7 @@ On an item's own screen, below "Get this back", as a plain link and with one con
 
 ## The organiser's side: one command and some emails
 
-The owner does not need an interface for this ("whatever is easiest"). So there is none: a command run on the server, and emails when something needs attention. Nothing is added to the public web address, and whoever can log in to the server is the organiser. The command names are proposed.
+The owner does not need an interface for this ("whatever is easiest"). So there is none: a command run on the server, and emails when something needs attention. Nothing is added to the public web address, and whoever can log in to the server is the organiser. 
 
 | To do this | Run |
 |---|---|
@@ -495,15 +495,28 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 6. List a person's own sightings, including earlier versions of a file and sightings from their other or former computers, and return the files; record a removal request.
 7. Recognise a new computer as belonging to a person who already has things in the archive.
 
-No existing sync program found in the December survey has the report-and-agree step, so the client is purpose-built. Parts that can be reused rather than written: a resumable upload protocol (tus, with official client libraries for Android, iOS and the web); the packaging and self-update findings from the earlier research; and the crash-safe store prototype in `spikes/A6-S3` and `spikes/A6-S4` for the server's storage.
+`crates/server` does all seven. No existing sync program found in the December survey has the report-and-agree step, so both halves are purpose-built. Uploads use an open protocol (tus).
 
-## Open
+## Where this stands (2026-12-24)
 
-- **Everyday design:** review the notices and the problem messages in the mock-up.
-- **Looking inside large folders:** review the revised version in the mock-up, including the list of words that suggest something personal.
-- **Getting something back:** review in the mock-up.
-- **Organiser's emails:** which mail account the server sends from.
-- **Which phone-photo routes to build**, and in what order (a proposal is above).
-- **iCloud for Windows with a real library:** does it deliver originals reliably?
-- **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
-- **The server:** what provides the seven operations above. Deferred with the rest of the server side until the client behaviour is agreed.
+Built and tested by program: everything above except the phone apps and Google's chooser. How to run it is in `docs/OPERATING.md`.
+
+**Where the app differs from the text above**
+
+- A file that is only a stand-in (iCloud, OneDrive) is listed under "Not on this computer yet". The app does not download it by itself, because that could fill the disk.
+- On battery it pauses only below half charge. On a connection that is marked as metered it always pauses.
+- Two details found only by building: a report for a folder with files written in the last three minutes says "Still being looked at" and leaves them for the next report; and an AppImage on Linux copies itself out of Downloads on first start, so clearing Downloads does not remove the app.
+
+**Not yet proven, because it needs real equipment**
+
+- iCloud for Windows with a real library (the test above).
+- A real Windows computer. The Windows program and installer were tested under Wine, which does not cover Smart App Control, SmartScreen or the real WebView2.
+- Copying from a phone by cable. The copying itself is tested; talking to a real phone is not.
+- Google exports as Google makes them today. Tested with archives built to the same pattern.
+- Sending email through a real mail account.
+
+**For the owner to decide**
+
+- Whether to buy a code-signing certificate. Without one, Windows warns on every installation and refuses where Smart App Control is on.
+- Which mail account the server sends from.
+- Whether Google's chooser is wanted at all. It needs a Google project in the owner's name.

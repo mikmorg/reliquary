@@ -470,13 +470,12 @@ fn housekeeper(e: &Inner) -> Result<()> {
     let mut c = index::open(&e.dir)?;
     let (tx, rx) = std::sync::mpsc::channel::<PathBuf>();
     let mut watcher = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
-        if let Ok(ev) = r {
-            if !matches!(ev.kind, notify::EventKind::Access(_)) {
+        if let Ok(ev) = r
+            && !matches!(ev.kind, notify::EventKind::Access(_)) {
                 for p in ev.paths {
                     let _ = tx.send(p);
                 }
             }
-        }
     })
     .ok();
     let mut watching: HashMap<String, PathBuf> = HashMap::new();
@@ -584,15 +583,14 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     if waiting {
         index::notice(c, "confirmed", "This computer has been confirmed. Your things are ready to come back.")?;
     }
-    if index::get::<String>(c, "rules")?.as_ref() != Some(&a.rules) {
-        if let Ok(r) = Rules::parse(&a.rules) {
+    if index::get::<String>(c, "rules")?.as_ref() != Some(&a.rules)
+        && let Ok(r) = Rules::parse(&a.rules) {
             e.live.lock().unwrap().rules = Some(Arc::new(r));
             index::put(c, "rules", &a.rules)?;
             for f in index::folders(c)? {
                 e.scan_later(&f.id, 0);
             }
         }
-    }
     if index::get::<String>(c, "mine_rev")?.as_ref() != Some(&a.mine_rev) {
         refresh_mine(e, &net, c)?;
     }
@@ -735,11 +733,10 @@ fn now_and_then(e: &Inner, c: &Connection, t: i64) -> Result<()> {
     let week: i64 = index::get(c, "weekly_at")?.unwrap_or(0);
     if t - week > 7 * DAY {
         index::put(c, "weekly_at", &t)?;
-        if week > 0 {
-            if let Some(s) = send::weekly(c)? {
+        if week > 0
+            && let Some(s) = send::weekly(c)? {
                 index::notice(c, "weekly", &s)?;
             }
-        }
         thumbs::tidy(&e.dir.join("previews"));
     }
     let off = e.live.lock().unwrap().offline_since;

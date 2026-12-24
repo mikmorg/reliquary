@@ -122,7 +122,7 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
             Err(_) => errors.push((rel, "Can't be read".into())),
         }
         seen += 1;
-        if seen % 500 == 0 {
+        if seen.is_multiple_of(500) {
             e.progress(|l| l.scanning = Some((f.id.clone(), 0, seen)));
         }
     }
