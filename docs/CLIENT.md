@@ -456,6 +456,35 @@ On an item's own screen, below "Get this back", as a plain link and with one con
 
 "N new items are waiting for your OK", "N items are still waiting to finish sending", and an occasional "any other folders or albums worth adding?".
 
+## The organiser's side: one command and some emails
+
+The owner does not need an interface for this ("whatever is easiest"). So there is none: a command run on the server, and emails when something needs attention. Nothing is added to the public web address, and whoever can log in to the server is the organiser. The command names are proposed.
+
+| To do this | Run |
+|---|---|
+| Invite someone | `reliquary invite "Maria"` prints a link to paste into a message |
+| Replace someone's computer | `reliquary invite "Maria" --new-computer` (works once, expires in a day) |
+| See what is waiting for a decision | `reliquary todo` prints a numbered list |
+| Decide | `reliquary yes 3` or `reliquary no 3 "reason shown to the person"` |
+| See how everyone is doing | `reliquary status`: per computer, last contact, items safe, waiting and failing; free space |
+| Disconnect a computer | `reliquary disconnect "Maria" "Old laptop"` |
+| Change the family-wide skip rules | `reliquary rules` opens the pattern list in a text editor; computers pick it up at their next contact |
+| Fetch files for someone | `reliquary get "Maria" --as-of 2026-12-01 --to /some/folder` |
+
+**What lands in `todo`:** a new computer to confirm; a request to remove something; a request to make something personal again. Each line says who, what, how many items and how large.
+
+**What saying yes does**
+
+- *New computer:* the person can see and get back their things. The command then asks whether to disconnect the old computer.
+- *Make personal again:* the family can no longer see it.
+- *Remove:* it disappears from the archive at once, and the content is deleted after 30 days, unless someone else added the same file. `reliquary undo 3` reverses it within that time. The off-site copy follows its own schedule.
+
+**Emails to the organiser**
+
+- **At once:** a new computer is waiting to be confirmed; the archive is nearly full or full.
+- **Once a day, only if there is something:** new requests; a computer not heard from in 30 days; updates failing for a week; files that were safe and are now missing or damaged on the server.
+- Each email contains the exact command to run. It contains no link that decides anything, so a forwarded or intercepted email cannot approve a computer.
+
 ## What the client needs from a server
 
 1. Sign a device in from an invitation link.
@@ -473,6 +502,7 @@ No existing sync program found in the December survey has the report-and-agree s
 - **Everyday design:** review the notices and the problem messages in the mock-up.
 - **Looking inside large folders:** review the revised version in the mock-up, including the list of words that suggest something personal.
 - **Getting something back:** review in the mock-up.
+- **Organiser's emails:** which mail account the server sends from.
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
