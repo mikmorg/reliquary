@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS files(
   held INTEGER NOT NULL DEFAULT 0, reason TEXT, layer TEXT, taken INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0,
   tiny INTEGER, by TEXT, since INTEGER NOT NULL DEFAULT 0, gone INTEGER, agreed INTEGER NOT NULL DEFAULT 0, auto INTEGER NOT NULL DEFAULT 0,
   UNIQUE(folder, rel));
-CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
+CREATE INDEX IF NOT EXISTS files_hash ON files(hash, folder, state);
 CREATE INDEX IF NOT EXISTS files_state ON files(folder, state, held);
 CREATE INDEX IF NOT EXISTS files_queue ON files(state) WHERE state=7;
 CREATE TABLE IF NOT EXISTS held_hashes(hash TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;

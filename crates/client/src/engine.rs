@@ -189,7 +189,8 @@ impl Inner {
             Trouble::Disconnected => l.disconnected = true,
             Trouble::Waiting => l.waiting = true,
             Trouble::Full => l.full = true,
-            Trouble::Other(s) => l.trouble_text = Some(s.clone()),
+            // for whoever looks at the log; there is nothing the person can do about it
+            Trouble::Other(s) => eprintln!("trouble: {s}"),
             _ => {}
         }
         self.changed();
@@ -799,8 +800,11 @@ fn on_thread(e: &Arc<Inner>, f: impl FnOnce(&Inner, &mut Connection) -> Result<(
     std::thread::spawn(move || {
         let r = index::open(&e.dir).and_then(|mut c| f(&e, &mut c));
         if let Err(x) = r {
+            eprintln!("in the background: {x:#}");
+            let technical = x.chain().any(|c| c.is::<std::io::Error>() || c.is::<rusqlite::Error>() || c.is::<zip::result::ZipError>());
+            let text = if technical { "That did not work, and nothing was sent. The file may be damaged or incomplete, or the disk may be full.".to_string() } else { x.to_string() };
             e.progress(|l| {
-                l.trouble_text = Some(x.to_string());
+                l.trouble_text = Some(text);
                 l.importing = None;
                 l.finding = false;
             });

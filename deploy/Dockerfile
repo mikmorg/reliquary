@@ -17,5 +17,5 @@ USER reliquary
 ENV RELIQUARY_DATA=/var/lib/reliquary RELIQUARY_LISTEN=0.0.0.0:8460 EDITOR=nano
 VOLUME /var/lib/reliquary
 EXPOSE 8460
-HEALTHCHECK CMD ["/usr/local/bin/reliquary", "status"]
+HEALTHCHECK CMD ["bash", "-c", "</dev/tcp/127.0.0.1/8460"]
 CMD ["reliquary", "serve"]

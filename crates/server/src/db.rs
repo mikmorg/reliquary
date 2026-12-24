@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS sightings(
   id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL,
   path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, seen_at INTEGER NOT NULL,
   level TEXT NOT NULL, removed INTEGER, UNIQUE(computer, folder, path, hash));
-CREATE INDEX IF NOT EXISTS sightings_hash ON sightings(hash);
+CREATE INDEX IF NOT EXISTS sightings_hash ON sightings(hash, person, removed);
 CREATE INDEX IF NOT EXISTS sightings_person ON sightings(person, id);
 CREATE TABLE IF NOT EXISTS reports(
   id INTEGER PRIMARY KEY, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL, at INTEGER NOT NULL,

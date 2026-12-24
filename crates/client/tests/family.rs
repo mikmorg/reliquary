@@ -622,3 +622,110 @@ fn disconnected_paused_and_rules_from_home() {
     let s = pc.wait("to notice", |s| s["state"] == "disconnected");
     assert!(s["banners"][0]["text"].as_str().unwrap().contains("Ask Mike"));
 }
+
+/// A Google export the way Google makes them, cut in two.
+fn export(pc: &Pc) {
+    use std::io::Write;
+    let taken = r#"{"title":"a.jpg","photoTakenTime":{"timestamp":"1500000000","formatted":"14 Jul 2017"}}"#;
+    let p = pc.root.join("Downloads/takeout-20261201T101010Z-1-001.zip");
+    let mut z = zip::ZipWriter::new(fs::File::create(p).unwrap());
+    let o = zip::write::SimpleFileOptions::default();
+    for (n, b) in [
+        ("Takeout/Google Photos/Trip/a.jpg", "google a"),
+        ("Takeout/Google Photos/Trip/a.jpg.supplemental-metadata.json", taken),
+        ("Takeout/Google Photos/Trip/metadata.json", "{}"),
+        ("Takeout/archive_browser.html", "<html>"),
+        ("Takeout/Google Photos/../../../../escape.jpg", "bad"),
+    ] {
+        z.start_file(n, o).unwrap();
+        z.write_all(b.as_bytes()).unwrap();
+    }
+    z.finish().unwrap();
+    let f = flate2::write::GzEncoder::new(fs::File::create(pc.root.join("Downloads/takeout-20261201T101010Z-1-002.tgz")).unwrap(), Default::default());
+    let mut t = tar::Builder::new(f);
+    let mut h = tar::Header::new_gnu();
+    h.set_size(8);
+    h.set_mode(0o644);
+    h.set_cksum();
+    t.append_data(&mut h, "Takeout/Google Photos/Trip/b.jpg", &b"google b"[..]).unwrap();
+    t.into_inner().unwrap().finish().unwrap();
+}
+
+#[test]
+fn a_google_export_is_unpacked_dated_and_watched() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    export(&pc);
+    pc.ok("find", json!({}));
+    pc.wait("the export", |s| s["found"] == 1);
+    let f = pc.ok("findings", json!({}));
+    assert_eq!((f[0]["kind"].as_str(), f[0]["count"].as_u64()), (Some("google"), Some(2)));
+    pc.ok("answer", json!({"answers": [{"path": f[0]["path"], "choice": "family"}], "ask_first": true}));
+    let s = pc.wait("a report on it", |s| s["folders"][0]["phase"] == 1);
+    let id = s["folders"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(s["folders"][0]["name"], "Google Photos export");
+    let dir = pc.root.join("Pictures/Google Photos export");
+    assert_eq!(everything(&dir).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Trip/a.jpg", "Trip/b.jpg"]);
+    assert!(!pc.root.join("escape.jpg").exists() && !h.d.path().join("escape.jpg").exists());
+    let t = fs::metadata(dir.join("Trip/a.jpg")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert_eq!(t, 1_500_000_000, "dated as Google says it was taken");
+    pc.agree(&id);
+    // the archives stay where they were, and are not offered twice
+    assert!(pc.root.join("Downloads/takeout-20261201T101010Z-1-001.zip").exists());
+    pc.ok("find", json!({}));
+    std::thread::sleep(Duration::from_millis(300));
+    pc.wait("the second search", |s| s["finding"].is_null());
+    assert_eq!(pc.ok("findings", json!({})), json!([]));
+}
+
+#[test]
+fn a_damaged_export_says_so_plainly() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    fs::write(pc.root.join("Downloads/takeout-1-001.zip"), b"not a zip at all").unwrap();
+    pc.ok("find", json!({}));
+    pc.wait("the export", |s| s["found"] == 1);
+    let f = pc.ok("findings", json!({}));
+    pc.ok("answer", json!({"answers": [{"path": f[0]["path"], "choice": "family"}]}));
+    let s = pc.wait("a word about it", |s| !s["banners"].as_array().unwrap().is_empty());
+    assert!(s["banners"][0]["title"].as_str().unwrap().starts_with("That did not work, and nothing was sent."), "{s}");
+}
+
+/// Sixty thousand files. The window asks for the status all the time, so it
+/// must stay quick; everything else may take a moment, not minutes.
+#[test]
+fn a_very_large_library_stays_quick() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for d in 0..120 {
+        let dir = pc.root.join(format!("Pictures/{}/Album {d}", 2005 + d % 20));
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..500 {
+            fs::write(dir.join(format!("IMG_{d}_{i}.jpg")), format!("{d}/{i}")).unwrap();
+        }
+    }
+    std::thread::sleep(Duration::from_secs(2)); // so that none counts as still being written
+    let t = Instant::now();
+    let id = pc.ok("add_folder", json!({"path": pc.root.join("Pictures"), "level": "family"})).as_str().unwrap().to_string();
+    while pc.status()["folders"][0]["phase"] != 1 {
+        assert!(t.elapsed() < Duration::from_secs(300), "{}", pc.status());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("looked through 60,000 files in {:?}", t.elapsed());
+    let slow = if cfg!(debug_assertions) { 6 } else { 1 };
+    let quick = |what: &str, a: Value, ms: u128| {
+        let t = Instant::now();
+        let v = pc.ok(what, a);
+        println!("{what}: {:?}", t.elapsed());
+        assert!(t.elapsed().as_millis() < ms * slow, "{what} took {:?}", t.elapsed());
+        v
+    };
+    quick("status", json!({}), 60);
+    let r = quick("report", json!({"id": id}), 500);
+    assert_eq!(r["add"], 60_000);
+    quick("inside", json!({"id": id, "sub": "2010"}), 500);
+    quick("group", json!({"id": id, "sel": {"sub": "2010", "view": "date", "key": "2026"}}), 500);
+    quick("hold", json!({"id": id, "sel": {"sub": "2010"}}), 1000);
+    assert_eq!(quick("report", json!({"id": id}), 500)["held"], 3_000);
+    quick("undo", json!({}), 1000);
+}

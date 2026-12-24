@@ -234,3 +234,26 @@ pub fn find(declined: &[String]) -> Vec<Finding> {
 pub fn copy(e: &Inner, id: &str, to: &Path) -> Result<u64> {
     os::copy(e, id, to)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discover::Places;
+    use crate::engine::{Engine, Tuning};
+
+    #[test]
+    fn copies_only_what_is_new_and_never_replaces() {
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("DCIM"), d.path().join("Pictures/From Phone"));
+        std::fs::create_dir_all(from.join("100APPLE")).unwrap();
+        std::fs::write(from.join("100APPLE/IMG_1.JPG"), "one").unwrap();
+        std::fs::write(from.join("100APPLE/IMG_2.JPG"), "two").unwrap();
+        let e = Engine::start(&d.path().join("app"), Places::under(d.path()), Tuning::default()).unwrap();
+        assert_eq!(copy_tree(&e.inner, &from, &to).unwrap(), 2);
+        assert_eq!(copy_tree(&e.inner, &from, &to).unwrap(), 0);
+        std::fs::write(from.join("100APPLE/IMG_3.JPG"), "three").unwrap();
+        std::fs::write(from.join("100APPLE/IMG_1.JPG"), "a different picture under an old number").unwrap();
+        assert_eq!(copy_tree(&e.inner, &from, &to).unwrap(), 1);
+        assert_eq!(std::fs::read(to.join("100APPLE/IMG_1.JPG")).unwrap(), b"one");
+    }
+}

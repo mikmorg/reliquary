@@ -254,7 +254,59 @@ fn data_dir() -> PathBuf {
     std::env::var_os("RELIQUARY_APP_DATA").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("app.reliquary.family").join("engine"))
 }
 
+/// An AppImage runs from wherever it was downloaded to, and people tidy up
+/// their Downloads. So the first time, it moves in: a copy in a lasting place,
+/// an entry in the menu, and from then on that copy is the app.
+#[cfg(target_os = "linux")]
+fn move_in() {
+    let Some(from) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) else { return };
+    let Some(share) = dirs::data_dir() else { return };
+    let dir = share.join("app.reliquary.family");
+    let to = dir.join("Reliquary.AppImage");
+    if from == to || cfg!(debug_assertions) {
+        return;
+    }
+    let moved = (|| -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        // an older copy that is already at home stays; it keeps itself up to date
+        if !to.exists() {
+            std::fs::create_dir_all(&dir)?;
+            let tmp = dir.join("Reliquary.new");
+            std::fs::copy(&from, &tmp)?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::rename(&tmp, &to)?;
+        }
+        std::fs::write(dir.join("icon.png"), include_bytes!("../icons/128x128@2x.png"))?;
+        let apps = share.join("applications");
+        std::fs::create_dir_all(&apps)?;
+        std::fs::write(
+            apps.join("app.reliquary.family.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Reliquary\nComment=Keeps the family's photos, videos and papers safe at home\nExec=\"{}\" %u\nIcon={}\nCategories=Utility;\nMimeType=x-scheme-handler/reliquary;\n",
+                to.display(), dir.join("icon.png").display()
+            ),
+        )
+    })();
+    if let Err(e) = moved {
+        eprintln!("moving in: {e}"); // carry on from here instead
+        return;
+    }
+    let mut c = std::process::Command::new(&to);
+    c.args(std::env::args().skip(1));
+    if let Some((url, code)) = invitation(&[]).and_then(|t| net::parse_invite(&t)) {
+        c.arg(format!("{url}/join/{code}"));
+    }
+    for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH", "GDK_PIXBUF_MODULE_FILE", "GTK_PATH", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR"] {
+        c.env_remove(v);
+    }
+    if c.spawn().is_ok() {
+        std::process::exit(0);
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    move_in();
     // for the installer's own test: say which invitation was found, and stop
     if std::env::args().any(|a| a == "--show-invitation") {
         let found = invitation(&std::env::args().collect::<Vec<_>>()).and_then(|t| net::parse_invite(&t));

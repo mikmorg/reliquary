@@ -37,7 +37,12 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<bool> {
 #[cfg(windows)]
 pub fn wide(p: &Path) -> windows::core::HSTRING {
     use std::os::windows::ffi::OsStrExt;
-    let v: Vec<u16> = p.as_os_str().encode_wide().collect();
+    let mut v: Vec<u16> = p.as_os_str().encode_wide().collect();
+    // Windows gives up at 260 characters unless a path is marked as long
+    let marked = v.starts_with(&[92, 92]);
+    if v.len() > 240 && !marked && p.is_absolute() {
+        v = r"\\?\".encode_utf16().chain(v.into_iter().map(|c| if c == 47 { 92 } else { c })).collect();
+    }
     windows::core::HSTRING::from_wide(&v)
 }
 
