@@ -16,7 +16,7 @@ One app that lets a family member put photos, videos and occasional files into t
 ## Rules
 
 1. **Nothing leaves without a yes.** The person says yes to each folder, and by default reviews a report before anything is sent. Sending without the report is something a person switches on, never the starting state.
-2. **One way only.** The client reads and never changes, moves or deletes anything on the device. Deleting or moving a file on the device never removes it from the archive.
+2. **One way only.** The client reads, and never changes, moves or deletes anything on the device. It writes files only when the person asks for something back, and then never over a file that is there. Deleting or moving a file on the device never removes it from the archive.
 3. **What the app skips is explained.** Every file the app skips by itself has a plain reason, and the person can see and change it.
 4. **Holding back is never final.** Anything the person chooses not to send stays on the computer, is not sent, and can be put back at any time.
 5. **No password.** The invitation link signs the device in once and it stays signed in.
@@ -265,13 +265,14 @@ There is no "Quit" (agreed by the owner). A relative who quits would silently st
 
 ### Notices
 
-Windows notifications, never more than one a day, never at night. Five kinds:
+Windows notifications, never more than one a day, never at night. Six kinds:
 
 1. **Waiting:** "6 new items in Pictures are waiting for your OK."
 2. **Finished:** "559 items from Pictures are safe at home." Once per accepted report.
 3. **Weekly summary**, only for folders set to add without asking: "This week, 42 photos were added."
 4. **Every two to three months:** new collections found, and how many items are held back.
 5. **A problem that has lasted** (see below).
+6. **A whole folder has gone** from the computer (see "Getting something back").
 
 Email is kept for one case the app cannot report itself: the computer has not been in touch for a long time.
 
@@ -384,11 +385,75 @@ A web page opened in the phone's browser cannot do this: on an iPhone it cannot 
 - Apple: developer membership, about $99 a year.
 - Google Play: $25 once; a new personal account must first run a closed test with 12 testers for 14 days.
 
-## Things I added
+## Getting something back
 
-A plain list of what this person has put in, from the sightings: get any of it back, or ask for one to be removed (one confirmation). Nothing else is planned on the viewing side for now.
+The owner's requirement: a person can get their own things back without the owner's help. The rest is proposed design, shown in the mock-up. It replaces the plain "Things I added" list.
 
-Reminders: "N new items are waiting for your OK", "N items are still waiting to finish sending", and an occasional "any other folders or albums worth adding?".
+This is the moment the archive exists for, and the person may be upset. So: one button on the Home screen, "Get something back", and one question at the end, "Where should it go?".
+
+### Finding it
+
+One screen, three routes, in the order people are likely to need them:
+
+1. **Type a word** from the name, the folder or the year. Results appear while typing, with those missing from this computer first.
+2. **Missing from this computer.** Things safe at home that are no longer where the app found them. A folder that has gone completely is one line. Most of these will have been deleted on purpose, and the screen says so: "If you deleted them on purpose, there is nothing to do."
+3. **Open a folder**, arranged by folder, date or kind of file, exactly as in the review. "Get all back" is offered at every level. Folders that are no longer watched are still listed.
+
+There are no ticks here. A tick means "will be added" everywhere else in the app, so this part uses buttons that say "Get back".
+
+**It says when something was never sent.** A search also finds what the person held back or has not yet agreed to send, marked "never sent. It is only on this computer". Finding nothing is explained too: what the app skipped, and folders it never watched, are not at home.
+
+### Where it goes
+
+Several things can be chosen before this step. It says what will happen before it happens:
+
+| Situation | What is offered |
+|---|---|
+| Missing from the computer | "Put it back where it was" (the large button), or a new folder on the desktop |
+| Some are missing, some still there | The missing ones are put back; those still there are not touched, with both numbers stated |
+| All still on the computer | Says so, and offers a separate copy on the desktop |
+| Came from the iCloud folder | New folder on the desktop only. *From memory, to be confirmed in the iCloud test:* files put into the iCloud folder are sent on to the phone |
+| Came from a drive that is not connected | New folder on the desktop only |
+
+- **Nothing is ever overwritten.** If a different file with the same name is there, the returned one is saved beside it with "(from home)" in its name.
+- The desktop folder is named with the date: "Back from home, 24 December".
+- The space needed and the space free are shown first. If there is not enough, the button is not offered and the screen says how much is missing.
+- Each file is checked against its content hash on arrival. It resumes after a restart, and it is not held up by a pause or by battery saving, because the person asked for it.
+- Returned files land in watched folders without being sent again: their content is already held.
+- If the archive cannot be reached, the choice is kept and starts by itself later.
+
+### Earlier versions
+
+A changed file is kept as a new item and the old one stays (see "Computer: watched folders"), so an item that changed lists its earlier versions by date. An earlier version is always put beside the newer one, with its date in the name.
+
+### A folder that has vanished
+
+If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe at home. If you deleted it on purpose, there is nothing to do." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
+
+### A new computer
+
+The old one has died, been stolen or been replaced. There is no password, so the organiser sends a new invitation for the **same person**. The app opens with "Welcome back, Maria" and offers:
+
+- **Put my things on this computer**, in the same folders as before. Things from a drive this computer does not have go in Pictures or Documents, and the screen says so. iCloud photos are left to iCloud, which brings them by itself.
+- **Let me choose**, which opens the screen above.
+- **Not now.** They stay safe at home.
+
+The folders are then watched again, with the same sharing choice, held-back items and settings.
+
+**Risk to decide on:** whoever opens that invitation can fetch everything the person ever added, including what only they and the organiser may see. Proposed: the invitation works once and expires within a day; the first use shows the organiser which computer it was and waits for their confirmation before anything is returned. The organiser is asked at the same time whether to disconnect the old computer.
+
+### Asking for something to be removed
+
+On an item's own screen, below "Get this back", as a plain link and with one confirmation. It goes to the organiser as a request, and the item says "You have asked for this to be removed" until it is done. The file on the computer is not touched, and if someone else added the same file, theirs stays.
+
+### Not in the design
+
+- Getting back things other relatives shared. That belongs to viewing, which is set aside for now.
+- Returning a whole folder to how it was on a chosen date. Useful after ransomware or a mistaken bulk change. The records needed for it (earlier versions with their dates) are kept from the start, so it can be added later; until then the organiser can do it.
+
+## Reminders
+
+"N new items are waiting for your OK", "N items are still waiting to finish sending", and an occasional "any other folders or albums worth adding?".
 
 ## What the client needs from a server
 
@@ -397,7 +462,8 @@ Reminders: "N new items are waiting for your OK", "N items are still waiting to 
 3. Accept an upload that can resume after an interruption, check it against its hash, and confirm when it is safely stored.
 4. Record sightings and accepted reports.
 5. Hand out the organiser's family-wide ignore rules.
-6. List a person's own sightings and return the files; record a removal request.
+6. List a person's own sightings, including earlier versions of a file and sightings from their other or former computers, and return the files; record a removal request.
+7. Recognise a new computer as belonging to a person who already has things in the archive.
 
 No existing sync program found in the December survey has the report-and-agree step, so the client is purpose-built. Parts that can be reused rather than written: a resumable upload protocol (tus, with official client libraries for Android, iOS and the web); the packaging and self-update findings from the earlier research; and the crash-safe store prototype in `spikes/A6-S3` and `spikes/A6-S4` for the server's storage.
 
@@ -405,7 +471,8 @@ No existing sync program found in the December survey has the report-and-agree s
 
 - **Everyday design:** review the notices and the problem messages in the mock-up.
 - **Looking inside large folders:** review the revised version in the mock-up, including the list of words that suggest something personal.
+- **Getting something back:** review in the mock-up. Two points need the owner's decision: whether a vanished folder should be pointed out without being asked, and how a new computer is confirmed as belonging to the same person (both under "Getting something back").
 - **Which phone-photo routes to build**, and in what order (a proposal is above).
 - **iCloud for Windows with a real library:** does it deliver originals reliably?
 - **Unsigned desktop app on Windows 11:** Smart App Control blocks unsigned programs, so the desktop service needs code signing or a workaround.
-- **The server:** what provides the six operations above. Deferred with the rest of the server side until the client behaviour is agreed.
+- **The server:** what provides the seven operations above. Deferred with the rest of the server side until the client behaviour is agreed.
