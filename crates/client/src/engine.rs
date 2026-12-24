@@ -1,0 +1,1388 @@
+//! Four threads and one door. The threads look, send, fetch and keep house;
+//! the window comes in through [`Engine::call`].
+
+use crate::discover::{self, Finding, Places};
+use crate::index::{self, phase};
+use crate::net::{self, Identity, Net, Trouble};
+use crate::send::{self, Undo};
+use crate::views::{self, Entry, Sel, Tick};
+use crate::{getback, now, platform, scan, takeout, thumbs};
+use anyhow::{Result, anyhow, bail};
+use notify::{RecursiveMode, Watcher};
+use reliquary_common::api::{CheckIn, Level, NewRequest};
+use reliquary_common::rules::{DEFAULT_RULES, Rules};
+use reliquary_common::{commas, items};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+const DAY: i64 = 86400;
+
+/// How patient the engine is. Tests are less so.
+#[derive(Clone, Debug)]
+pub struct Tuning {
+    /// A new file is left alone until it has not changed for this long.
+    pub settle: i64,
+    pub checkin: i64,
+    /// Look through a folder again even if nothing was noticed.
+    pub rescan: i64,
+    /// Ask again about things already marked safe.
+    pub recheck: i64,
+    /// Look for new collections.
+    pub research: i64,
+    /// Not reaching the server is only mentioned after this long.
+    pub offline_quiet: i64,
+    /// At most one notice per this long, and only in the daytime.
+    pub notice_gap: i64,
+    pub retry: Duration,
+    pub mind_power: bool,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, offline_quiet: DAY, notice_gap: DAY, retry: Duration::from_secs(30), mind_power: true }
+    }
+}
+
+#[derive(Default)]
+pub struct Live {
+    net: Option<Net>,
+    disconnected: bool,
+    waiting: bool,
+    full: bool,
+    offline: bool,
+    offline_since: Option<i64>,
+    pub scanning: Option<(String, u64, u64)>,
+    scans: HashMap<String, i64>,
+    pub sent_now: u64,
+    pub sent_bytes: u64,
+    pub got_bytes: u64,
+    finding: bool,
+    pub looked: u64,
+    importing: Option<String>,
+    trouble_text: Option<String>,
+    power: platform::Power,
+    paused_until: i64,
+    piece: u64,
+    checkin_at: i64,
+    undo: Option<Undo>,
+    rules: Option<Arc<Rules>>,
+}
+
+pub struct Inner {
+    pub dir: PathBuf,
+    pub tune: Tuning,
+    places: Mutex<Places>,
+    live: Mutex<Live>,
+    db: Mutex<Connection>,
+    stop: AtomicBool,
+    rev: AtomicU64,
+    bell: (Mutex<u64>, Condvar),
+    counts: Mutex<(u64, HashMap<String, Counts>)>,
+}
+
+#[derive(Default, Clone)]
+struct Counts {
+    already: u64,
+    add: u64,
+    add_bytes: u64,
+    held: u64,
+    skipped: u64,
+    unreadable: u64,
+    cloud: u64,
+    checking: u64,
+    queued: u64,
+}
+
+impl Inner {
+    pub fn stopping(&self) -> bool {
+        self.stop.load(Relaxed)
+    }
+    pub fn progress(&self, f: impl FnOnce(&mut Live)) {
+        f(&mut self.live.lock().unwrap())
+    }
+    pub fn changed(&self) {
+        self.rev.fetch_add(1, Relaxed);
+    }
+    fn ring(&self) {
+        *self.bell.0.lock().unwrap() += 1;
+        self.bell.1.notify_all();
+    }
+    pub fn wake_sender(&self) {
+        self.ring()
+    }
+    pub fn wake_getter(&self) {
+        self.ring()
+    }
+    /// Wait for the bell, but no longer than this.
+    fn nap(&self, d: Duration) {
+        let g = self.bell.0.lock().unwrap();
+        if !self.stopping() {
+            let _ = self.bell.1.wait_timeout(g, d);
+        }
+    }
+    pub fn net(&self) -> Option<Net> {
+        let l = self.live.lock().unwrap();
+        if l.disconnected || l.waiting { None } else { l.net.clone() }
+    }
+    pub fn rules(&self) -> Arc<Rules> {
+        let mut l = self.live.lock().unwrap();
+        l.rules.get_or_insert_with(|| Arc::new(Rules::parse(DEFAULT_RULES).expect("default rules"))).clone()
+    }
+    pub fn places(&self) -> Places {
+        self.places.lock().unwrap().clone()
+    }
+    pub fn piece(&self) -> u64 {
+        self.live.lock().unwrap().piece
+    }
+    pub fn smaller_piece(&self) {
+        let mut l = self.live.lock().unwrap();
+        l.piece = (l.piece / 2).max(128 * 1024);
+    }
+    pub fn may_send(&self) -> bool {
+        let l = self.live.lock().unwrap();
+        !self.stopping() && !l.disconnected && !l.waiting && !l.full && l.paused_until <= now() && !(self.tune.mind_power && (l.power.low_battery || l.power.metered))
+    }
+    pub fn scan_later(&self, id: &str, secs: i64) {
+        let at = now() + secs;
+        let mut l = self.live.lock().unwrap();
+        let e = l.scans.entry(id.to_string()).or_insert(at);
+        *e = (*e).min(at);
+        drop(l);
+        if secs <= 0 {
+            self.ring();
+        }
+    }
+    pub fn still_watched(&self, id: &str) -> bool {
+        self.db.lock().unwrap().query_row("SELECT 1 FROM folders WHERE id=?1 AND stopped=0", [id], |_| Ok(())).optional().ok().flatten().is_some()
+    }
+    pub fn checkin_soon(&self) {
+        self.live.lock().unwrap().checkin_at = 0;
+        self.ring();
+    }
+
+    pub fn reached(&self) {
+        let mut l = self.live.lock().unwrap();
+        if l.offline || l.offline_since.is_some() {
+            l.offline = false;
+            l.offline_since = None;
+            drop(l);
+            let _ = index::unset(&self.db.lock().unwrap(), "offline_since");
+            self.changed();
+        }
+    }
+    pub fn trouble(&self, t: &Trouble) {
+        let mut l = self.live.lock().unwrap();
+        match t {
+            Trouble::Offline => {
+                l.offline = true;
+                if l.offline_since.is_none() {
+                    l.offline_since = Some(now());
+                    drop(l);
+                    let _ = index::put(&self.db.lock().unwrap(), "offline_since", &now());
+                }
+            }
+            Trouble::Disconnected => l.disconnected = true,
+            Trouble::Waiting => l.waiting = true,
+            Trouble::Full => l.full = true,
+            Trouble::Other(s) => l.trouble_text = Some(s.clone()),
+            _ => {}
+        }
+        self.changed();
+    }
+
+    fn counts(&self, c: &Connection) -> Result<HashMap<String, Counts>> {
+        let rev = self.rev.load(Relaxed);
+        {
+            let g = self.counts.lock().unwrap();
+            if g.0 == rev + 1 {
+                return Ok(g.1.clone());
+            }
+        }
+        let mut m: HashMap<String, Counts> = HashMap::new();
+        for row in c.prepare_cached("SELECT folder,state,held>0,COUNT(*),SUM(size) FROM files WHERE gone IS NULL GROUP BY 1,2,3")?.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)? as u64, r.get::<_, i64>(4)? as u64))
+        })? {
+            let (f, state, held, n, b) = row?;
+            let x = m.entry(f).or_default();
+            match (state, held) {
+                (0, _) => x.skipped += n,
+                (1, _) => x.unreadable += n,
+                (2, _) => x.cloud += n,
+                (3 | 4, _) => x.checking += n,
+                (8, _) => x.already += n,
+                (_, true) => x.held += n,
+                (6, _) => x.already += n,
+                (s, _) => {
+                    x.add += n;
+                    x.add_bytes += b;
+                    if s == 7 {
+                        x.queued += n;
+                    }
+                }
+            }
+        }
+        *self.counts.lock().unwrap() = (rev + 1, m.clone());
+        Ok(m)
+    }
+}
+
+pub struct Engine {
+    pub inner: Arc<Inner>,
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shut_down();
+    }
+}
+
+fn identity_path(dir: &Path) -> PathBuf {
+    dir.join("identity.json")
+}
+
+fn save_identity(dir: &Path, id: &Identity) -> Result<()> {
+    let p = identity_path(dir);
+    let tmp = p.with_extension("new");
+    std::fs::write(&tmp, serde_json::to_vec(id)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, &p)?;
+    Ok(())
+}
+
+impl Engine {
+    pub fn start(dir: &Path, places: Places, tune: Tuning) -> Result<Engine> {
+        let c = index::open(dir)?;
+        let net = std::fs::read(identity_path(dir)).ok().and_then(|b| serde_json::from_slice::<Identity>(&b).ok()).map(Net::new);
+        let live = Live {
+            net,
+            waiting: index::get(&c, "waiting")?.unwrap_or(false),
+            disconnected: index::get(&c, "disconnected")?.unwrap_or(false),
+            offline_since: index::get(&c, "offline_since")?,
+            paused_until: index::get(&c, "paused_until")?.unwrap_or(0),
+            piece: 8 * 1024 * 1024,
+            rules: index::get::<String>(&c, "rules")?.and_then(|t| Rules::parse(&t).ok()).map(Arc::new),
+            ..Default::default()
+        };
+        let inner = Arc::new(Inner {
+            dir: dir.into(), tune, places: Mutex::new(places), live: Mutex::new(live), db: Mutex::new(c), stop: AtomicBool::new(false), rev: AtomicU64::new(1),
+            bell: Default::default(), counts: Default::default(),
+        });
+        for f in index::folders(&inner.db.lock().unwrap())? {
+            inner.scan_later(&f.id, 0);
+        }
+        let mut threads = vec![];
+        for (name, f) in [("look", looker as fn(&Inner) -> Result<()>), ("send", sender), ("fetch", fetcher), ("house", housekeeper)] {
+            let i = inner.clone();
+            threads.push(std::thread::Builder::new().name(name.into()).spawn(move || {
+                while !i.stopping() {
+                    if let Err(e) = f(&i) {
+                        eprintln!("{name}: {e:#}");
+                        i.nap(Duration::from_secs(5));
+                    }
+                }
+            })?);
+        }
+        Ok(Engine { inner, threads: Mutex::new(threads) })
+    }
+
+    pub fn shut_down(&self) {
+        self.inner.stop.store(true, Relaxed);
+        self.inner.ring();
+        for t in self.threads.lock().unwrap().drain(..) {
+            let _ = t.join();
+        }
+    }
+
+    /// The one door for the window: a word and its details in, an answer out.
+    /// Errors are sentences meant for the person.
+    pub fn call(&self, what: &str, a: Value) -> Result<Value, String> {
+        call(&self.inner, what, a).map_err(|e| {
+            let s = format!("{e}");
+            if e.downcast_ref::<rusqlite::Error>().is_some() || e.downcast_ref::<serde_json::Error>().is_some() {
+                eprintln!("{what}: {e:#}");
+                return "Something went wrong. Nothing was sent or changed.".into();
+            }
+            s
+        })
+    }
+
+    /// A small preview: `f` for a file here, `o` for one in the archive.
+    pub fn thumb(&self, kind: &str, id: i64, side: u32) -> Option<Vec<u8>> {
+        let e = &self.inner;
+        let (hash, path, name, size) = {
+            let c = e.db.lock().unwrap();
+            if kind == "f" {
+                c.query_row("SELECT f.hash,d.path,f.rel,f.size FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=?1", [id], |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, Some(PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?)), r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+                }).ok()?
+            } else {
+                let o = getback::own(&c, id).ok()?;
+                let here: Option<(String, String)> = c
+                    .query_row("SELECT d.path,f.rel FROM files f JOIN folders d ON d.id=f.folder WHERE f.hash=?1 AND f.gone IS NULL LIMIT 1", [&o.hash], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional().ok()?;
+                (Some(o.hash), here.map(|(a, b)| PathBuf::from(a).join(b)), o.path, o.size as i64)
+            }
+        };
+        let hash = hash?;
+        let cache = e.dir.join("previews");
+        thumbs::cached(&cache, &hash[..32], side.clamp(64, 1600), || {
+            if let Some(p) = path.filter(|p| p.exists()) {
+                return Ok(p);
+            }
+            // only at home now: fetch it if it is an ordinary photo
+            if reliquary_common::kinds::Kind::of(&name) != reliquary_common::kinds::Kind::Picture || size > 30_000_000 {
+                bail!("no preview");
+            }
+            let net = e.net().ok_or_else(|| anyhow!("offline"))?;
+            let tmp = cache.join(format!("{}.{}", &hash[..32], reliquary_common::kinds::ext(&name)));
+            let mut r = net.content(&hash, 0)?;
+            std::io::copy(&mut r, &mut std::fs::File::create(&tmp)?)?;
+            Ok(tmp)
+        })
+        .ok()
+    }
+
+    /// Something to tell the person, if now is a good moment. At most one a
+    /// day and only in the daytime, except the answer they are waiting for.
+    pub fn take_notice(&self) -> Option<String> {
+        let c = self.inner.db.lock().unwrap();
+        take_notice(&self.inner, &c).ok().flatten()
+    }
+    pub fn note_update_failing(&self, failing: bool) {
+        let c = self.inner.db.lock().unwrap();
+        let since: Option<i64> = index::get(&c, "update_failing").ok().flatten();
+        let _ = match (failing, since) {
+            (true, None) => index::put(&c, "update_failing", &now()),
+            (false, Some(_)) => index::unset(&c, "update_failing"),
+            _ => Ok(()),
+        };
+    }
+    pub fn server(&self) -> Option<String> {
+        self.inner.live.lock().unwrap().net.as_ref().map(|n| n.id.url.clone())
+    }
+}
+
+fn take_notice(e: &Inner, c: &Connection) -> Result<Option<String>> {
+    use chrono::Timelike;
+    let t = now();
+    c.execute("DELETE FROM notices WHERE shown IS NULL AND at<?1", [t - 3 * DAY])?;
+    let rows: Vec<(i64, String, String)> =
+        c.prepare("SELECT id,kind,text FROM notices WHERE shown IS NULL ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+    let rank = |k: &str| match k.split('-').next().unwrap_or("") {
+        "confirmed" => 0,
+        "vanished" => 1,
+        "problem" => 2,
+        "answer" => 3,
+        "waiting" => 4,
+        "back" => 5,
+        "finished" => 6,
+        "found" => 7,
+        _ => 8,
+    };
+    let Some(best) = rows.into_iter().min_by_key(|r| rank(&r.1)) else { return Ok(None) };
+    if rank(&best.1) > 0 && e.tune.notice_gap > 0 {
+        let hour = chrono::Local::now().hour();
+        let last: i64 = c.query_row("SELECT COALESCE(MAX(shown),0) FROM notices", [], |r| r.get(0))?;
+        if !(9..21).contains(&hour) || t - last < e.tune.notice_gap {
+            return Ok(None);
+        }
+    }
+    c.execute("UPDATE notices SET shown=?2 WHERE id=?1", params![best.0, t])?;
+    c.execute("DELETE FROM notices WHERE shown IS NOT NULL AND shown<?1", [t - 30 * DAY])?;
+    Ok(Some(best.2))
+}
+
+// ---------------------------------------------------------------- the threads
+
+fn looker(e: &Inner) -> Result<()> {
+    let mut c = index::open(&e.dir)?;
+    while !e.stopping() {
+        let due = {
+            let mut l = e.live.lock().unwrap();
+            let t = now();
+            let id = l.scans.iter().filter(|x| *x.1 <= t).min_by_key(|x| *x.1).map(|x| x.0.clone());
+            id.inspect(|id| {
+                l.scans.remove(id);
+            })
+        };
+        let Some(id) = due else {
+            e.nap(Duration::from_millis(500));
+            continue;
+        };
+        if !e.still_watched(&id) {
+            continue;
+        }
+        let r = scan::run(e, &mut c, &id);
+        e.live.lock().unwrap().scanning = None;
+        e.changed();
+        if let Err(err) = r {
+            if err.downcast_ref::<Trouble>().is_none() {
+                eprintln!("look: {err:#}");
+            }
+            e.scan_later(&id, 300);
+        }
+    }
+    Ok(())
+}
+
+fn sender(e: &Inner) -> Result<()> {
+    let mut c = index::open(&e.dir)?;
+    while !e.stopping() {
+        match send::round(e, &mut c) {
+            Ok(true) => {}
+            Ok(false) => e.nap(Duration::from_secs(2)),
+            Err(t) => {
+                e.trouble(&t);
+                e.nap(e.tune.retry);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn fetcher(e: &Inner) -> Result<()> {
+    let mut c = index::open(&e.dir)?;
+    while !e.stopping() {
+        match getback::round(e, &mut c) {
+            Ok(true) => {}
+            Ok(false) => e.nap(Duration::from_secs(2)),
+            Err(t) => {
+                e.trouble(&t);
+                e.nap(e.tune.retry);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn housekeeper(e: &Inner) -> Result<()> {
+    let mut c = index::open(&e.dir)?;
+    let (tx, rx) = std::sync::mpsc::channel::<PathBuf>();
+    let mut watcher = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
+        if let Ok(ev) = r {
+            if !matches!(ev.kind, notify::EventKind::Access(_)) {
+                for p in ev.paths {
+                    let _ = tx.send(p);
+                }
+            }
+        }
+    })
+    .ok();
+    let mut watching: HashMap<String, PathBuf> = HashMap::new();
+    let mut slow = 0;
+    while !e.stopping() {
+        e.nap(Duration::from_secs(1));
+        // the file-change notices, gathered
+        let mut touched = HashSet::new();
+        while let Ok(p) = rx.try_recv() {
+            if p.to_string_lossy().ends_with(".reliquary-part") {
+                continue;
+            }
+            touched.extend(watching.iter().filter(|w| p.starts_with(w.1)).map(|w| w.0.clone()));
+        }
+        for id in touched {
+            e.scan_later(&id, e.tune.settle.min(20));
+        }
+        let folders = index::folders(&c)?;
+        if let Some(w) = watcher.as_mut() {
+            let want: HashMap<String, PathBuf> = folders.iter().filter(|f| f.path.is_dir()).map(|f| (f.id.clone(), f.path.clone())).collect();
+            for (id, p) in &watching {
+                if want.get(id) != Some(p) {
+                    let _ = w.unwatch(p);
+                }
+            }
+            for (id, p) in &want {
+                if watching.get(id) != Some(p) {
+                    // too many folders for the system to watch: the regular look still happens
+                    let _ = w.watch(p, RecursiveMode::Recursive);
+                }
+            }
+            watching = want;
+        }
+        let t = now();
+        for f in &folders {
+            if t - f.scanned > e.tune.rescan || (!f.connected && f.path.is_dir()) {
+                e.scan_later(&f.id, 0);
+            }
+            if f.connected && !f.path.is_dir() {
+                e.scan_later(&f.id, 0);
+            }
+        }
+        if slow % 30 == 0 && e.tune.mind_power {
+            let p = platform::power();
+            let was = std::mem::replace(&mut e.live.lock().unwrap().power, p);
+            if was != p {
+                e.changed();
+            }
+        }
+        slow += 1;
+        checkin(e, &mut c)?;
+        recheck(e, &mut c, &folders)?;
+        now_and_then(e, &c, t)?;
+    }
+    Ok(())
+}
+
+/// Tell the server how things are, and hear what changed there.
+fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
+    let (net, waiting) = {
+        let l = e.live.lock().unwrap();
+        if l.checkin_at > now() || l.disconnected {
+            return Ok(());
+        }
+        (l.net.clone(), l.waiting)
+    };
+    let Some(net) = net else { return Ok(()) };
+    let n = e.counts(c)?;
+    let sum = |f: fn(&Counts) -> u64| n.values().map(f).sum::<u64>();
+    let failing: Option<i64> = index::get(c, "update_failing")?;
+    let s = CheckIn {
+        version: reliquary_common::VERSION.into(),
+        safe: sum(|x| x.already),
+        waiting: sum(|x| x.add - x.queued),
+        failing: sum(|x| x.unreadable),
+        held_back: sum(|x| x.held),
+        update_failing_secs: failing.map(|t| (now() - t).max(0) as u64),
+    };
+    let next = if waiting { e.tune.checkin.min(30) } else { e.tune.checkin };
+    let a = match net.checkin(&s) {
+        Ok(a) => a,
+        Err(t) => {
+            e.live.lock().unwrap().checkin_at = now() + next.min(e.tune.retry.as_secs() as i64 * 2).max(1);
+            e.trouble(&t);
+            if t == Trouble::Disconnected {
+                index::put(c, "disconnected", &true)?;
+                index::notice(c, "problem", "This computer is no longer connected to the family archive. Ask for a new invitation.")?;
+            }
+            return Ok(());
+        }
+    };
+    e.reached();
+    {
+        let mut l = e.live.lock().unwrap();
+        l.checkin_at = now() + next;
+        l.waiting = a.waiting;
+        l.full = a.archive_full;
+    }
+    index::put(c, "person", &a.person)?;
+    index::put(c, "organiser", &a.organiser)?;
+    index::put(c, "waiting", &a.waiting)?;
+    if a.waiting {
+        return Ok(());
+    }
+    if waiting {
+        index::notice(c, "confirmed", "This computer has been confirmed. Your things are ready to come back.")?;
+    }
+    if index::get::<String>(c, "rules")?.as_ref() != Some(&a.rules) {
+        if let Ok(r) = Rules::parse(&a.rules) {
+            e.live.lock().unwrap().rules = Some(Arc::new(r));
+            index::put(c, "rules", &a.rules)?;
+            for f in index::folders(c)? {
+                e.scan_later(&f.id, 0);
+            }
+        }
+    }
+    if index::get::<String>(c, "mine_rev")?.as_ref() != Some(&a.mine_rev) {
+        refresh_mine(e, &net, c)?;
+    }
+    // what became of requests
+    let mut handled: Vec<i64> = index::get(c, "handled")?.unwrap_or_default();
+    let mut asked: Vec<i64> = vec![];
+
+    for r in &a.requests {
+        if r.state == "open" {
+            asked.extend(&r.ids);
+
+            continue;
+        }
+        if handled.contains(&r.id) {
+            continue;
+        }
+        handled.push(r.id);
+        if let Some(f) = &r.folder {
+            c.execute("UPDATE folders SET asked_personal=0 WHERE id=?1", [f])?;
+            if r.state == "yes" {
+                c.execute("UPDATE folders SET level='personal' WHERE id=?1", [f])?;
+            }
+        }
+        let what = if r.kind == "personal" { "make a folder personal again" } else { "remove something" };
+        let because = r.reason.as_ref().map(|x| format!(" \"{x}\"")).unwrap_or_default();
+        match r.state.as_str() {
+            "yes" => index::notice(c, "answer", &format!("{} has agreed to {what}.", a.organiser))?,
+            "no" => index::notice(c, "answer", &format!("{} has decided not to {what}.{because}", a.organiser))?,
+            _ => {}
+        }
+    }
+    index::put(c, "handled", &handled)?;
+    index::put(c, "asked", &asked)?;
+    e.changed();
+    Ok(())
+}
+
+/// Bring the local copy of "what I have at home" up to date.
+fn refresh_mine(e: &Inner, net: &Net, c: &mut Connection) -> Result<()> {
+    let removals = |r: &str| r.split_once('-').map(|x| x.1.to_string()).unwrap_or_default();
+    let old: Option<String> = index::get(c, "mine_rev")?;
+    let mut after: i64 = c.query_row("SELECT COALESCE(MAX(sid),0) FROM own", [], |r| r.get(0))?;
+    let mut first = true;
+    loop {
+        let a = match net.mine(after) {
+            Ok(a) => a,
+            Err(t) => {
+                e.trouble(&t);
+                return Ok(());
+            }
+        };
+        if first && old.as_deref().map(removals) != Some(removals(&a.rev)) && after > 0 {
+            // something was taken out or brought back: start afresh
+            c.execute("DELETE FROM own", [])?;
+            after = 0;
+            first = false;
+            continue;
+        }
+        first = false;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for m in &a.items {
+            tx.execute("INSERT OR REPLACE INTO own(sid,folder,path,hash,size,mtime,seen_at) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![m.id, m.folder, m.path, m.hash, m.size as i64, m.mtime, m.seen_at])?;
+            after = after.max(m.id);
+        }
+        if a.more {
+            tx.commit()?;
+            continue;
+        }
+        tx.execute_batch("UPDATE own SET latest=NOT EXISTS(SELECT 1 FROM own n WHERE n.folder=own.folder AND n.path=own.path AND (n.seen_at>own.seen_at OR (n.seen_at=own.seen_at AND n.sid>own.sid)))")?;
+        tx.execute("DELETE FROM own_folders", [])?;
+        for f in &a.folders {
+            tx.execute("INSERT INTO own_folders VALUES(?1,?2,?3,?4,?5,?6,?7)", params![f.id, f.name, f.path, f.level.as_str(), f.stopped, f.computer, f.settings.to_string()])?;
+        }
+        // Taken out at this person's request: hold it back here, or the next
+        // look would quietly put it in again.
+        let was: HashSet<String> = index::get(&tx, "removed")?.unwrap_or_default();
+        let is: HashSet<String> = a.removed.iter().cloned().collect();
+        for h in is.difference(&was) {
+            tx.execute("INSERT OR IGNORE INTO held_hashes VALUES(?1,?2)", params![h, now()])?;
+            tx.execute("UPDATE files SET state=5,held=1,by=NULL WHERE hash=?1 AND state IN (6,7,8) AND gone IS NULL", [h])?;
+            tx.execute("DELETE FROM files WHERE hash=?1 AND gone IS NOT NULL", [h])?;
+        }
+        for h in was.difference(&is) {
+            tx.execute("DELETE FROM held_hashes WHERE hash=?1", [h])?;
+            tx.execute("UPDATE files SET state=4,held=0 WHERE hash=?1 AND state<>8", [h])?;
+        }
+        index::put(&tx, "removed", &is)?;
+        index::put(&tx, "mine_rev", &a.rev)?;
+        tx.commit()?;
+        if is != was {
+            for f in index::folders(c)? {
+                index::refresh_held(c, &f.id)?;
+                e.scan_later(&f.id, 0);
+            }
+        }
+        e.changed();
+        return Ok(());
+    }
+}
+
+/// Now and then ask again about things marked safe, so that a loss at home is
+/// noticed and made good without anyone doing anything.
+fn recheck(e: &Inner, c: &mut Connection, folders: &[index::Folder]) -> Result<()> {
+    for f in folders.iter().filter(|f| f.phase == phase::WATCHING && now() - f.checked.max(0) > e.tune.recheck) {
+        if f.checked == 0 {
+            // just added; the first look asked about everything
+            c.execute("UPDATE folders SET checked=?2 WHERE id=?1", params![f.id, now()])?;
+            continue;
+        }
+        let Some(net) = e.net() else { return Ok(()) };
+        let hashes: Vec<String> =
+            c.prepare("SELECT DISTINCT hash FROM files WHERE folder=?1 AND state=8 AND gone IS NULL")?.query_map([&f.id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        for part in hashes.chunks(reliquary_common::api::MAX_HELD) {
+            let held: HashSet<String> = match net.held(part.to_vec()) {
+                Ok(h) => h.into_iter().map(|h| h.hash).collect(),
+                Err(t) => {
+                    e.trouble(&t);
+                    return Ok(());
+                }
+            };
+            for h in part.iter().filter(|h| !held.contains(*h)) {
+                // agreed once already, so it goes again without asking
+                c.execute("UPDATE files SET state=7 WHERE folder=?1 AND hash=?2 AND state=8 AND gone IS NULL", params![f.id, h])?;
+            }
+        }
+        c.execute("UPDATE folders SET checked=?2 WHERE id=?1", params![f.id, now()])?;
+        e.changed();
+    }
+    Ok(())
+}
+
+fn now_and_then(e: &Inner, c: &Connection, t: i64) -> Result<()> {
+    if index::get::<bool>(c, "started")?.unwrap_or(false) {
+        let last: i64 = index::get(c, "searched_at")?.unwrap_or(0);
+        if last > 0 && t - last > e.tune.research && !e.live.lock().unwrap().finding {
+            index::put(c, "searched_at", &t)?;
+            find(e, c, true)?;
+        }
+    }
+    let week: i64 = index::get(c, "weekly_at")?.unwrap_or(0);
+    if t - week > 7 * DAY {
+        index::put(c, "weekly_at", &t)?;
+        if week > 0 {
+            if let Some(s) = send::weekly(c)? {
+                index::notice(c, "weekly", &s)?;
+            }
+        }
+        thumbs::tidy(&e.dir.join("previews"));
+    }
+    let off = e.live.lock().unwrap().offline_since;
+    if let Some(s) = off.filter(|s| t - s > 3 * e.tune.offline_quiet) {
+        let said: i64 = index::get(c, "offline_said")?.unwrap_or(0);
+        if said < s {
+            index::put(c, "offline_said", &t)?;
+            index::notice(c, "problem", &format!("The family archive has not been reached since {}. Nothing is lost. It keeps trying.", weekday(s)))?;
+        }
+    }
+    Ok(())
+}
+
+fn weekday(t: i64) -> String {
+    use chrono::TimeZone;
+    let d = chrono::Local.timestamp_opt(t, 0).single().unwrap_or_default();
+    if now() - t < 6 * DAY { d.format("%A").to_string() } else { d.format("%-d %B").to_string() }
+}
+
+/// Search in this thread. `quiet` when nobody asked: then only news is told.
+fn find(e: &Inner, c: &Connection, quiet: bool) -> Result<()> {
+    e.progress(|l| {
+        l.finding = true;
+        l.looked = 0;
+    });
+    let r = discover::search(e, c);
+    e.progress(|l| l.finding = false);
+    let v = r?;
+    index::put(c, "searched_at", &now())?;
+    index::put(c, "findings", &v)?;
+    index::put(c, "findings_new", &!v.is_empty())?;
+    if quiet {
+        let held: u64 = e.counts(c)?.values().map(|x| x.held).sum();
+        let hb = if held > 0 { format!(" You are holding back {}.", items(held)) } else { String::new() };
+        if !v.is_empty() {
+            index::notice(c, "found", &format!("Found {} on this computer that could be kept safe.{hb}", if v.len() == 1 { "1 more collection".into() } else { format!("{} more collections", v.len()) }))?;
+        } else if held > 0 {
+            index::notice(c, "found", &format!("Nothing new to add.{hb} You can put them back at any time."))?;
+        }
+    }
+    e.changed();
+    Ok(())
+}
+
+// ---------------------------------------------------------------- the door
+
+fn s<'a>(a: &'a Value, k: &str) -> Result<&'a str> {
+    a[k].as_str().ok_or_else(|| anyhow!("Something is missing ({k})."))
+}
+fn i(a: &Value, k: &str) -> Result<i64> {
+    a[k].as_i64().ok_or_else(|| anyhow!("Something is missing ({k})."))
+}
+fn sel(a: &Value) -> Result<Sel> {
+    Ok(serde_json::from_value(a["sel"].clone())?)
+}
+fn on_thread(e: &Arc<Inner>, f: impl FnOnce(&Inner, &mut Connection) -> Result<()> + Send + 'static) {
+    let e = e.clone();
+    std::thread::spawn(move || {
+        let r = index::open(&e.dir).and_then(|mut c| f(&e, &mut c));
+        if let Err(x) = r {
+            e.progress(|l| {
+                l.trouble_text = Some(x.to_string());
+                l.importing = None;
+                l.finding = false;
+            });
+            e.changed();
+        }
+    });
+}
+
+/// Files of a folder as the review shows them.
+fn entries(c: &Connection, id: &str) -> Result<Vec<Entry>> {
+    Ok(c.prepare_cached("SELECT id,rel,size,CASE WHEN taken>0 THEN taken ELSE mtime END,saved,state,held FROM files WHERE folder=?1 AND gone IS NULL AND state>=5")?
+        .query_map([id], |r| {
+            let (st, held): (i64, i64) = (r.get(5)?, r.get(6)?);
+            let tick = if st == 8 { Tick::Safe } else if held > 0 { Tick::Held } else if st == 6 { Tick::Safe } else { Tick::Go };
+            Ok(Entry { id: r.get(0)?, rel: r.get(1)?, size: r.get::<_, i64>(2)? as u64, when: r.get(3)?, saved: r.get(4)?, tick, missing: false })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// The folder a selection stands for, when it is one: held back as a folder,
+/// it also covers what appears in it later.
+fn sel_dir(s: &Sel) -> Option<String> {
+    if s.special.is_some() || s.day.is_some() || s.held {
+        return None;
+    }
+    let sub = s.sub.as_deref().filter(|x| *x != ".")?;
+    match (&s.key, s.view.as_deref()) {
+        (None, _) => Some(sub.into()),
+        (Some(k), Some("folder") | None) if !k.is_empty() => Some(format!("{sub}/{k}")),
+        _ => None,
+    }
+}
+
+pub fn add_folder(e: &Inner, c: &Connection, path: &Path, name: Option<&str>, level: Level, kind: &str, auto: bool) -> Result<String> {
+    let places = e.places();
+    if let Some(why) = discover::refuse(&places, path) {
+        bail!("{why}");
+    }
+    if path.starts_with(&e.dir) || e.dir.starts_with(path) && !places.usual().iter().any(|u| u.1 == path) {
+        bail!("That folder belongs to this app.");
+    }
+    for f in index::folders(c)? {
+        if f.path == path {
+            bail!("\"{}\" is watched already.", f.name);
+        }
+        if path.starts_with(&f.path) {
+            bail!("That folder is part of \"{}\", which is watched already.", f.name);
+        }
+    }
+    let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let name = name.map(String::from).unwrap_or(shown);
+    let old: Option<String> = c.query_row("SELECT id FROM folders WHERE path=?1 AND stopped=1", [path.to_string_lossy()], |r| r.get(0)).optional()?;
+    let id = old.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    c.execute(
+        "INSERT INTO folders(id,name,path,level,auto,kind,dev,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(id) DO UPDATE SET name=?2,level=CASE WHEN level='family' THEN 'family' ELSE ?4 END,auto=?5,kind=?6,dev=?7,phase=0,stopped=0,connected=1,dirty=1,created=?8",
+        params![id, name, path.to_string_lossy(), level.as_str(), auto, kind, platform::device(path), now()],
+    )?;
+    c.execute("DELETE FROM declined WHERE path=?1", [path.to_string_lossy()])?;
+    // the folder around it no longer covers it
+    for f in index::folders(c)?.iter().filter(|f| f.id != id && path.starts_with(&f.path)) {
+        e.scan_later(&f.id, 0);
+    }
+    index::put(c, "started", &true)?;
+    e.scan_later(&id, 0);
+    e.changed();
+    Ok(id)
+}
+
+fn import(e: &Arc<Inner>, f: Finding, level: Level, auto: bool) {
+    on_thread(e, move |e, c| {
+        let (name, word) = if f.kind == "google" { (takeout::FOLDER.to_string(), "Unpacking the Google Photos export") } else { (crate::phone::folder_name(f.name.trim_start_matches("Photos on ")), "Copying photos from the phone") };
+        e.progress(|l| {
+            l.importing = Some(word.into());
+            l.looked = 0;
+        });
+        e.changed();
+        let to = e.places().pictures.join(&name);
+        std::fs::create_dir_all(&to)?;
+        if f.kind == "google" {
+            let v: Vec<PathBuf> = f.path.lines().map(PathBuf::from).collect();
+            takeout::unpack(e, &v, &to)?;
+            // done with these; newer ones are offered again
+            for p in &v {
+                c.execute("INSERT OR IGNORE INTO declined VALUES(?1)", [p.to_string_lossy()])?;
+            }
+        } else {
+            crate::phone::copy(e, &f.path, &to)?;
+        }
+        e.progress(|l| l.importing = None);
+        match index::folders(c)?.into_iter().find(|x| to.starts_with(&x.path)) {
+            Some(x) => e.scan_later(&x.id, 0),
+            None => {
+                add_folder(e, c, &to, Some(&name), level, &f.kind, auto)?;
+            }
+        }
+        e.changed();
+        Ok(())
+    });
+}
+
+fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
+    match what {
+        // slow or networked things do not hold the door open for others
+        "join" => return join(e, s(&a, "link")?),
+        "suggest" => return Ok(json!(discover::suggest(e, Path::new(s(&a, "path")?)))),
+        "find" => {
+            if !e.live.lock().unwrap().finding {
+                e.progress(|l| {
+                    l.finding = true;
+                    l.looked = 0;
+                });
+                on_thread(e, |e, c| find(e, c, false));
+            }
+            return Ok(Value::Null);
+        }
+        _ => {}
+    }
+    let mut g = e.db.lock().unwrap();
+    let c = &mut *g;
+    Ok(match what {
+        "status" => status(e, c)?,
+        "findings" => {
+            index::put(c, "findings_new", &false)?;
+            json!(index::get::<Vec<Finding>>(c, "findings")?.unwrap_or_default())
+        }
+        "answer" => {
+            // [{path, choice: family | personal | no}]
+            let v: Vec<Finding> = index::get(c, "findings")?.unwrap_or_default();
+            let ask: Option<bool> = a["ask_first"].as_bool();
+            if let Some(x) = ask {
+                index::put(c, "ask_first", &x)?;
+            }
+            let auto = !index::get::<bool>(c, "ask_first")?.unwrap_or(true);
+            let mut imports = vec![];
+            for x in a["answers"].as_array().into_iter().flatten() {
+                let Some(f) = v.iter().find(|f| x["path"] == json!(f.path)) else { continue };
+                match x["choice"].as_str() {
+                    Some("no") => {
+                        for p in f.path.lines() {
+                            c.execute("INSERT OR IGNORE INTO declined VALUES(?1)", [p])?;
+                        }
+                    }
+                    Some(l @ ("family" | "personal")) => {
+                        let level = Level::parse(l);
+                        if f.kind == "google" || f.kind == "phone" {
+                            imports.push((f.clone(), level));
+                        } else {
+                            add_folder(e, c, Path::new(&f.path), Some(&f.name), level, &f.kind, auto)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            index::put(c, "findings", &Vec::<Finding>::new())?;
+            index::put(c, "started", &true)?;
+            for (f, l) in imports {
+                import(e, f, l, auto);
+            }
+            Value::Null
+        }
+        "usual_places" => {
+            let w: Vec<PathBuf> = index::folders(c)?.into_iter().map(|f| f.path).collect();
+            let p = e.places();
+            let mut v: Vec<Value> = p.usual().iter().filter(|x| x.1.is_dir() && !w.contains(x.1)).map(|x| json!({"name": x.0, "path": x.1})).collect();
+            if let Some(i) = p.icloud().filter(|i| !w.contains(i)) {
+                v.insert(0, json!({"name": "iPhone photos (iCloud)", "path": i, "kind": "icloud"}));
+            }
+            json!(v)
+        }
+        "add_folder" => {
+            let p = PathBuf::from(s(&a, "path")?);
+            let auto = !index::get::<bool>(c, "ask_first")?.unwrap_or(true) && !a["by_hand"].as_bool().unwrap_or(false);
+            let icloud = e.places().icloud().is_some_and(|i| i == p);
+            json!(add_folder(e, c, &p, icloud.then_some("iPhone photos (iCloud)"), Level::parse(s(&a, "level")?), if icloud { "icloud" } else { "plain" }, auto)?)
+        }
+        "check_folder" => match discover::refuse(&e.places(), Path::new(s(&a, "path")?)) {
+            Some(w) => bail!("{w}"),
+            None => Value::Null,
+        },
+        "started" => {
+            index::put(c, "started", &true)?;
+            index::put(c, "met", &true)?;
+            Value::Null
+        }
+        "report" => report(e, c, s(&a, "id")?)?,
+        "accept" => {
+            let n = send::accept(c, s(&a, "id")?, a["as_of"].as_i64().unwrap_or_else(now), false)?;
+            e.changed();
+            e.ring();
+            json!(n)
+        }
+        "inside" => {
+            let id = s(&a, "id")?;
+            let sub = s(&a, "sub")?;
+            let mut x = views::inside(&entries(c, id)?, sub, a["view"].as_str(), true);
+            x["name"] = json!(index::folder(c, id)?.name);
+            x
+        }
+        "group" => views::page(&entries(c, s(&a, "id")?)?, &sel(&a)?, a["title"].as_str().unwrap_or(""), a["upto"].as_u64().unwrap_or(24) as usize),
+        "item" => {
+            let id = i(&a, "file")?;
+            let f: String = c.query_row("SELECT folder FROM files WHERE id=?1", [id], |r| r.get(0)).optional()?.ok_or_else(|| anyhow!("That file is no longer there."))?;
+            let v = entries(c, &f)?;
+            let x = v.iter().find(|x| x.id == id).ok_or_else(|| anyhow!("That file is no longer there."))?;
+            let mut o = views::item(x);
+            o["folder"] = json!(index::folder(c, &f)?.name);
+            o
+        }
+        "hold" | "put_back" => {
+            let id = s(&a, "id")?;
+            let v = entries(c, id)?;
+            let u = if let Some(f) = a["file"].as_i64() {
+                if what == "hold" { send::hold_files(c, id, &[f])? } else { send::put_back(c, id, &[f], &[])? }
+            } else {
+                let q = sel(&a)?;
+                let ids: Vec<i64> = views::select(&v, &q).iter().map(|x| x.id).collect();
+                match (what, sel_dir(&q)) {
+                    ("hold", Some(d)) => send::hold_dir(c, id, &d)?,
+                    ("hold", None) => send::hold_files(c, id, &ids)?,
+                    (_, d) => {
+                        // a held folder that lies wholly inside comes back as a folder
+                        let dirs: Vec<String> = match d {
+                            Some(d) => index::held_dirs(c, id)?.into_iter().filter(|h| index::dir_is_held(std::slice::from_ref(&d), h)).collect(),
+                            None => vec![],
+                        };
+                        send::put_back(c, id, &ids, &dirs)?
+                    }
+                }
+            };
+            let text = u.text.clone();
+            e.progress(|l| l.undo = Some(u));
+            // in a folder that adds by itself, putting back is the yes
+            if what == "put_back" && index::folder(c, id)?.auto {
+                send::accept(c, id, i64::MAX, true)?;
+            }
+            e.changed();
+            e.ring();
+            json!(text)
+        }
+        "undo" => {
+            let u = e.live.lock().unwrap().undo.take();
+            if let Some(u) = u {
+                send::undo(c, &u)?;
+                e.changed();
+            }
+            Value::Null
+        }
+        "rules" => {
+            let f = index::folder(c, s(&a, "id")?)?;
+            let mut v: Vec<Value> = c
+                .prepare("SELECT reason,layer,COUNT(*) FROM files WHERE folder=?1 AND state=0 AND gone IS NULL GROUP BY 1,2 ORDER BY 2 DESC,3 DESC")?
+                .query_map([&f.id], |r| Ok(json!({"reason": r.get::<_, String>(0)?, "layer": r.get::<_, String>(1)?, "n": r.get::<_, i64>(2)?})))?
+                .collect::<Result<_, _>>()?;
+            use reliquary_common::rules::{SCREENSHOTS, SMALL};
+            for (r, key, on) in [(SMALL, "small", f.sw.small), (SCREENSHOTS, "screens", f.sw.screenshots)] {
+                let n = v.iter().find(|x| x["reason"] == json!(r)).map(|x| x["n"].clone()).unwrap_or(json!(0));
+                v.retain(|x| x["reason"] != json!(r));
+                v.insert(0, json!({"reason": r, "layer": "person", "n": n, "switch": key, "on": on}));
+            }
+            json!({"name": f.name, "list": v})
+        }
+        "set_switch" => {
+            let id = s(&a, "id")?;
+            let col = match s(&a, "switch")? {
+                "small" => "small",
+                "screens" => "screens",
+                _ => bail!("No such switch."),
+            };
+            c.execute(&format!("UPDATE folders SET {col}=?2,dirty=1 WHERE id=?1"), params![id, a["on"].as_bool().unwrap_or(true)])?;
+            e.scan_later(id, 0);
+            e.changed();
+            Value::Null
+        }
+        "set_auto" => {
+            let (id, on) = (s(&a, "id")?, a["on"].as_bool().unwrap_or(false));
+            c.execute("UPDATE folders SET auto=?2,dirty=1 WHERE id=?1", params![id, on])?;
+            e.changed();
+            Value::Null
+        }
+        "open_up" => {
+            let id = s(&a, "id")?;
+            c.execute("UPDATE folders SET level='family',dirty=1 WHERE id=?1", [id])?;
+            e.scan_later(id, 0);
+            e.changed();
+            e.ring();
+            Value::Null
+        }
+        "ask_personal" => {
+            let id = s(&a, "id")?;
+            if index::folder(c, id)?.phase < phase::WATCHING {
+                // nothing has been shared yet, so there is nobody to ask
+                c.execute("UPDATE folders SET level='personal' WHERE id=?1", [id])?;
+                e.scan_later(id, 0);
+            } else {
+                c.execute("UPDATE folders SET asked_personal=1 WHERE id=?1", [id])?;
+                c.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&NewRequest::Personal { folder: id.into() })?])?;
+            }
+            e.changed();
+            e.ring();
+            Value::Null
+        }
+        "stop" => {
+            let f = index::folder(c, s(&a, "id")?)?;
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM files WHERE folder=?1", [&f.id])?;
+            tx.execute("DELETE FROM vanished WHERE folder=?1", [&f.id])?;
+            if f.phase == phase::WATCHING {
+                tx.execute("UPDATE folders SET stopped=1,dirty=1 WHERE id=?1", [&f.id])?;
+            } else {
+                tx.execute("DELETE FROM folders WHERE id=?1", [&f.id])?;
+            }
+            // not offered again by the next search
+            tx.execute("INSERT OR IGNORE INTO declined VALUES(?1)", [f.path.to_string_lossy()])?;
+            tx.commit()?;
+            index::unset(c, &format!("batch-{}", f.id))?;
+            e.changed();
+            e.ring();
+            Value::Null
+        }
+        "pause" => {
+            use chrono::{Duration as D, Local, TimeZone};
+            let until = if a["until"] == json!("tomorrow") {
+                let d = (Local::now() + D::days(1)).date_naive().and_hms_opt(6, 0, 0).unwrap();
+                Local.from_local_datetime(&d).earliest().map(|d| d.timestamp()).unwrap_or(now() + DAY)
+            } else {
+                now() + 3600
+            };
+            index::put(c, "paused_until", &until)?;
+            index::put(c, "paused_word", &if a["until"] == json!("tomorrow") { "until tomorrow" } else { "for an hour" })?;
+            e.progress(|l| l.paused_until = until);
+            e.changed();
+            Value::Null
+        }
+        "resume" => {
+            index::unset(c, "paused_until")?;
+            e.progress(|l| l.paused_until = 0);
+            e.changed();
+            e.ring();
+            Value::Null
+        }
+        "vanished_ok" => {
+            c.execute("UPDATE vanished SET done=1 WHERE folder=?1 AND dir=?2", params![s(&a, "folder")?, s(&a, "dir")?])?;
+            e.changed();
+            Value::Null
+        }
+        "forget_trouble" => {
+            e.progress(|l| l.trouble_text = None);
+            e.changed();
+            Value::Null
+        }
+        "seen_done" => {
+            index::unset(c, "last_done")?;
+            Value::Null
+        }
+        "back_home" => getback::home(c)?,
+        "back_search" => getback::search(c, s(&a, "q")?)?,
+        "back_missing" => json!(getback::missing(c)?),
+        "back_folder" => getback::folder(c, s(&a, "id")?)?,
+        "back_inside" => getback::inside(c, s(&a, "id")?, s(&a, "sub")?, a["view"].as_str())?,
+        "back_group" => getback::page(c, s(&a, "id")?, &sel(&a)?, a["title"].as_str().unwrap_or(""), a["upto"].as_u64().unwrap_or(24) as usize)?,
+        "back_item" => getback::item(c, i(&a, "sid")?)?,
+        "back_plan" => getback::plan(e, c, &serde_json::from_value::<Vec<getback::Pick>>(a["picks"].clone())?)?,
+        "back_start" => json!(getback::start(e, c, &serde_json::from_value::<Vec<getback::Pick>>(a["picks"].clone())?, a["orig"].as_bool().unwrap_or(false))?),
+        "ask_remove" => {
+            let sid = i(&a, "sid")?;
+            getback::own(c, sid)?;
+            let mut asked: Vec<i64> = index::get(c, "asked")?.unwrap_or_default();
+            asked.push(sid);
+            index::put(c, "asked", &asked)?;
+            c.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&NewRequest::Remove { ids: vec![sid] })?])?;
+            e.ring();
+            Value::Null
+        }
+        "new_computer" => getback::new_computer(e, c)?,
+        "put_all_back" => json!(getback::put_all_back(e, c)?),
+        "open" => {
+            let p = if let Some(f) = a["file"].as_i64() {
+                let (d, r): (String, String) = c.query_row("SELECT d.path,f.rel FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=?1", [f], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                PathBuf::from(d).join(r)
+            } else {
+                // only the place where things were just put
+                PathBuf::from(index::get::<Value>(c, "got")?.and_then(|g| g["open"].as_str().map(String::from)).ok_or_else(|| anyhow!("Nothing to open."))?)
+            };
+            json!(p)
+        }
+        _ => bail!("I do not know \"{what}\"."),
+    })
+}
+
+fn join(e: &Arc<Inner>, link: &str) -> Result<Value> {
+    let (url, code) = net::parse_invite(link).ok_or_else(|| anyhow!("That does not look like an invitation. It is the link in the message you were sent."))?;
+    let (id, j) = net::join(&url, &code)?;
+    save_identity(&e.dir, &id)?;
+    let c = e.db.lock().unwrap();
+    index::put(&c, "person", &j.person)?;
+    index::put(&c, "organiser", &j.organiser)?;
+    index::put(&c, "waiting", &j.waiting)?;
+    index::unset(&c, "disconnected")?;
+    // a different computer as far as the server knows: tell it about the folders again
+    c.execute("UPDATE folders SET dirty=1", [])?;
+    c.execute("UPDATE files SET state=7 WHERE state=8 AND gone IS NULL", [])?;
+    index::unset(&c, "mine_rev")?;
+    drop(c);
+    e.progress(|l| {
+        l.net = Some(Net::new(id));
+        l.waiting = j.waiting;
+        l.disconnected = false;
+        l.checkin_at = 0;
+    });
+    e.changed();
+    e.ring();
+    Ok(json!({"person": j.person, "waiting": j.waiting}))
+}
+
+fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
+    let f = index::folder(c, id)?;
+    let n = e.counts(c)?.remove(id).unwrap_or_default();
+    let es = entries(c, id)?;
+    let mut subs: HashMap<&str, Vec<&Entry>> = HashMap::new();
+    for x in &es {
+        subs.entry(x.sub()).or_default().push(x);
+    }
+    let mut names: Vec<&str> = subs.keys().copied().collect();
+    names.sort_by_key(|s| (*s == ".", s.to_lowercase()));
+    let title = |s: &str| if s == "." { "Not in a folder of its own".to_string() } else { s.to_string() };
+    let held_dirs = index::held_dirs(c, id)?;
+    let (mut go, mut held) = (vec![], vec![]);
+    for s in names {
+        let v = &subs[s];
+        let card = views::card(&title(s), json!({"sub": s}), v);
+        if v.iter().any(|x| x.tick == Tick::Go) {
+            go.push(card.clone());
+        }
+        let h: Vec<&&Entry> = v.iter().filter(|x| x.tick == Tick::Held).collect();
+        if !h.is_empty() {
+            let few: Vec<Value> = if h.len() <= 2 && !held_dirs.iter().any(|d| d == s) { h.iter().map(|x| views::item(x)).collect() } else { vec![] };
+            held.push(json!({"title": title(s), "sub": s, "n": h.len(), "whole": held_dirs.iter().any(|d| d == s), "items": few}));
+        }
+    }
+    let skipped: Vec<String> = c
+        .prepare("SELECT reason FROM files WHERE folder=?1 AND state=0 AND gone IS NULL GROUP BY reason ORDER BY COUNT(*) DESC")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let unread: Vec<Value> = c
+        .prepare("SELECT rel,reason FROM files WHERE folder=?1 AND state=1 AND gone IS NULL ORDER BY rel LIMIT 20")?
+        .query_map([id], |r| Ok(json!({"name": r.get::<_, String>(0)?, "why": r.get::<_, Option<String>>(1)?})))?
+        .collect::<Result<_, _>>()?;
+    let by: Option<String> = c
+        .query_row("SELECT by FROM files WHERE folder=?1 AND state=6 AND held=0 AND by IS NOT NULL AND by<>'you' GROUP BY by ORDER BY COUNT(*) DESC LIMIT 1", [id], |r| r.get(0))
+        .optional()?;
+    let secs = send::speed().map(|s| n.add_bytes / s.max(1));
+    Ok(json!({
+        "id": f.id, "name": f.name, "level": f.level, "phase": f.phase, "auto": f.auto, "already": n.already, "by": by, "add": n.add - n.queued, "queued": n.queued,
+        "add_bytes": n.add_bytes, "secs": secs.unwrap_or(n.add_bytes / 1_250_000), "measured": secs.is_some(), "held": n.held, "skipped": n.skipped,
+        "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking, "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
+    }))
+}
+
+fn status(e: &Inner, c: &Connection) -> Result<Value> {
+    let n = e.counts(c)?;
+    let folders = index::folders(c)?;
+    let l = e.live.lock().unwrap();
+    let t = now();
+    let org = index::get::<String>(c, "organiser")?.unwrap_or_else(|| "the family organiser".into());
+    let state = if l.disconnected { "disconnected" } else if l.net.is_none() { "new" } else if l.waiting { "waiting" } else { "ok" };
+    let paused = l.paused_until > t;
+    let mut waiting_n = 0;
+    let mut reports = 0;
+    let mut sending = (0u64, 0u64);
+    let mut lost_drive = None;
+    let mut cloud = 0;
+    let fs: Vec<Value> = folders
+        .iter()
+        .map(|f| {
+            let x = n.get(&f.id).cloned().unwrap_or_default();
+            let batch: u64 = index::get::<Value>(c, &format!("batch-{}", f.id)).ok().flatten().and_then(|b| b["n"].as_u64()).unwrap_or(0).max(x.queued);
+            let pending = x.add - x.queued;
+            if f.phase == phase::REPORT {
+                reports += 1;
+            } else if f.phase == phase::WATCHING && !f.auto {
+                waiting_n += pending;
+            }
+            let done = batch.saturating_sub(x.queued) + if x.queued > 0 { l.sent_now.min(x.queued) } else { 0 };
+            if x.queued > 0 {
+                sending.0 += done;
+                sending.1 += batch;
+            }
+            if !f.connected {
+                lost_drive.get_or_insert(f.name.clone());
+            }
+            cloud += x.cloud;
+            let look = l.scanning.as_ref().filter(|s| s.0 == f.id).map(|s| json!({"done": s.1, "total": s.2}));
+            json!({
+                "id": f.id, "name": f.name, "path": f.path, "level": f.level, "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
+                "already": x.already, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking,
+                "sending": (x.queued > 0).then(|| json!({"done": done, "total": batch})), "looking": look, "asked_personal": f.asked_personal,
+            })
+        })
+        .collect();
+    let getting: (i64, i64) = c.query_row("SELECT COALESCE(SUM(state<>0),0),COUNT(*) FROM getting", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let vanished: Vec<Value> = c
+        .prepare_cached("SELECT v.folder,v.dir,v.n,f.name FROM vanished v JOIN folders f ON f.id=v.folder WHERE done=0 AND f.connected=1 ORDER BY v.at DESC LIMIT 3")?
+        .query_map([], |r| {
+            let d: String = r.get(1)?;
+            Ok(json!({"folder": r.get::<_, String>(0)?, "dir": d, "n": r.get::<_, i64>(2)?, "name": d.rsplit('/').next().unwrap_or(&d), "in": r.get::<_, String>(3)?}))
+        })?
+        .collect::<Result<_, _>>()?;
+    let long_off = l.offline_since.filter(|s| t - s >= e.tune.offline_quiet);
+    let power_pause = e.tune.mind_power && (l.power.low_battery || l.power.metered);
+    let word = |k: &str| index::get::<String>(c, k).ok().flatten().unwrap_or_default();
+    let have_own: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM own)", [], |r| r.get(0))?;
+    let met = index::get::<bool>(c, "met")?.unwrap_or(false);
+    let looking = l.scanning.is_some() || folders.iter().any(|f| f.phase == phase::LOOKING);
+
+    let mut banners = vec![];
+    let mut say = |k: &str, id: &str, title: String, text: String| banners.push(json!({"k": k, "id": id, "title": title, "text": text}));
+    if l.disconnected {
+        say("warn", "disconnected", "This computer is no longer connected to the family archive.".into(), format!("Everything that was safe stays safe. Ask {org} for a new invitation."));
+    }
+    if let Some(s) = long_off {
+        say("warn", "offline", format!("Can't reach the family archive since {}.", weekday(s)), "Nothing is lost. It keeps trying, and there is nothing you need to do.".into());
+    }
+    if l.full {
+        say("warn", "full", "The family archive is full.".into(), format!("{org} has been told. Nothing is lost, and nothing on this computer changes."));
+    }
+    if let Some(x) = &l.trouble_text {
+        say("warn", "trouble", x.clone(), String::new());
+    }
+    if paused {
+        say("note", "paused", format!("Paused {}.", word("paused_word")), String::new());
+    } else if power_pause && sending.1 > 0 {
+        if l.power.low_battery {
+            say("note", "battery", "Paused to save the battery.".into(), "It carries on when the computer is plugged in.".into());
+        } else {
+            say("note", "metered", "Paused because this connection may cost money.".into(), "It carries on when you are back on an ordinary connection.".into());
+        }
+    }
+    if cloud > 0 {
+        say("note", "cloud", format!("{} {} not on this computer yet.", items(cloud), if cloud == 1 { "is" } else { "are" }), "They are still in iCloud or OneDrive. To keep them safe too, right-click the folder in File Explorer and choose \"Always keep on this device\".".into());
+    }
+
+    let many = |n: u64, one: &str, more: &str| if n == 1 { one.to_string() } else { more.replace("{}", &commas(n)) };
+    let tray = if state == "disconnected" {
+        ("warning", "This computer is no longer connected to the family archive.".to_string())
+    } else if state == "waiting" {
+        ("wait", format!("Waiting for {org} to confirm this computer."))
+    } else if long_off.is_some() {
+        ("warning", "Can't reach the family archive. Nothing is lost.".into())
+    } else if l.full {
+        ("warning", format!("The family archive is full. {org} has been told."))
+    } else if getting.1 > 0 {
+        ("moving", format!("Getting back {} of {}.", commas((getting.0 + 1).min(getting.1) as u64), commas(getting.1 as u64)))
+    } else if let Some(d) = &lost_drive {
+        ("warning", format!("{d} is not connected."))
+    } else if paused {
+        ("paused", format!("Paused {}.", word("paused_word")))
+    } else if power_pause && sending.1 > 0 {
+        ("paused", if l.power.low_battery { "Paused to save the battery." } else { "Paused on this connection." }.into())
+    } else if sending.1 > 0 {
+        ("moving", format!("Sending {} of {}.", commas((sending.0 + 1).min(sending.1)), commas(sending.1)))
+    } else if waiting_n > 0 {
+        ("wait", many(waiting_n, "1 new item is waiting for your OK.", "{} new items are waiting for your OK."))
+    } else if reports > 0 {
+        ("wait", many(reports, "A report is waiting for your OK.", "{} reports are waiting for your OK."))
+    } else if looking {
+        ("moving", "Looking through your folders.".into())
+    } else if folders.is_empty() {
+        ("calm", "Nothing is being watched yet.".into())
+    } else {
+        ("calm", "Everything is safe at home.".into())
+    };
+    let auto = folders.iter().any(|f| f.auto);
+    Ok(json!({
+        "rev": e.rev.load(Relaxed), "state": state, "person": word("person"), "organiser": org, "tray": {"k": tray.0, "text": tray.1}, "banners": banners, "folders": fs,
+        "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "stuck": l.offline || l.full || paused || power_pause})),
+        "getting": (getting.1 > 0).then(|| json!({"done": getting.0, "total": getting.1, "stuck": l.offline})),
+        "got": index::get::<Value>(c, "got")?, "last_done": index::get::<Value>(c, "last_done")?,
+        "finding": l.finding.then_some(l.looked), "importing": l.importing.clone().map(|w| json!({"what": w, "n": l.looked})),
+        "found": if index::get::<bool>(c, "findings_new")?.unwrap_or(false) { index::get::<Vec<Finding>>(c, "findings")?.map(|v| v.len()).unwrap_or(0) } else { 0 },
+        "vanished": vanished, "paused": paused, "started": index::get::<bool>(c, "started")?.unwrap_or(false), "ask_first": index::get::<bool>(c, "ask_first")?,
+        "returning": have_own && folders.is_empty() && !met, "searched": index::get::<i64>(c, "searched_at")?.is_some(),
+        "summary": if auto { send::weekly(c)? } else { None }, "version": reliquary_common::VERSION,
+    }))
+}

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/common", "crates/server"]
-default-members = ["crates/common", "crates/server"]
+members = ["crates/common", "crates/server", "crates/client"]
+default-members = ["crates/common", "crates/server", "crates/client"]
 exclude = ["spikes"]
 
 [workspace.package]
@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 reliquary-common = { path = "crates/common" }
+reliquary-client = { path = "crates/client" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
