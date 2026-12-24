@@ -6,10 +6,11 @@ use crate::net::{Created, Net, Trouble};
 use crate::now;
 use anyhow::Result;
 use reliquary_common::api::*;
-use reliquary_common::{commas, hash_bytes, items};
+use reliquary_common::{commas, hash_bytes, hash_reader, items};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
@@ -232,7 +233,14 @@ fn push_small(e: &Inner, net: &Net, c: &mut Connection) -> Result<(), Trouble> {
         };
         match done {
             // something the server will never take must not block the rest
-            None | Some(Ok(())) | Some(Err(Trouble::Other(_))) => {}
+            None | Some(Err(Trouble::Missing | Trouble::Other(_))) => {
+                if let Ok(NewRequest::Remove { ids }) = serde_json::from_str(&body) {
+                    for sid in ids {
+                        c.execute("DELETE FROM asked_here WHERE sid=?1", [sid]).map_err(db)?;
+                    }
+                }
+            }
+            Some(Ok(())) => {}
             Some(Err(t)) => return Err(t),
         }
         c.execute("DELETE FROM outbox WHERE id=?1", [id]).map_err(db)?;
@@ -307,9 +315,16 @@ fn send_some(e: &Inner, net: &Net, c: &mut Connection, folder: &str) -> Result<(
                             out.lock().unwrap().push((i.id, true));
                             e.progress(|l| l.sent_now += 1);
                         }
-                        Err(Trouble::Mismatch) => out.lock().unwrap().push((i.id, false)),
-                        // refused for its own reasons: look at the file afresh
-                        Err(Trouble::Other(_)) => out.lock().unwrap().push((i.id, false)),
+                        // changed, or refused for its own reasons: look at the file afresh
+                        Err(t @ (Trouble::Mismatch | Trouble::Other(_))) => {
+                            eprintln!("send: item {} is looked at again: {t}", i.id);
+                            out.lock().unwrap().push((i.id, false));
+                        }
+                        // the upload is gone because the server was just then
+                        // filing it, or has tidied it away: ask again shortly
+                        Err(Trouble::Missing) => {
+                            stop.lock().unwrap().get_or_insert(Trouble::Offline);
+                        }
                         Err(t) => {
                             stop.lock().unwrap().get_or_insert(t);
                         }
@@ -361,7 +376,7 @@ pub fn speed() -> Option<u64> {
 }
 
 fn send_one(e: &Inner, net: &Net, path: &std::path::Path, i: &Item) -> Result<(), Trouble> {
-    let mut f = std::fs::File::open(path).map_err(|_| Trouble::Mismatch)?;
+    let mut f = File::open(path).map_err(|_| Trouble::Mismatch)?;
     let size = i.size as u64;
     if f.metadata().map(|m| m.len()).ok() != Some(size) {
         return Err(Trouble::Mismatch);
@@ -370,7 +385,9 @@ fn send_one(e: &Inner, net: &Net, path: &std::path::Path, i: &Item) -> Result<()
         Created::Held => return Ok(()),
         Created::At(l, o) => (l, o),
     };
-    while off < size {
+    // At least one piece, even an empty one: when everything had arrived but was
+    // never filed, that is what makes the server file it.
+    loop {
         if !e.may_send() {
             return Err(Trouble::Offline);
         }
@@ -382,13 +399,18 @@ fn send_one(e: &Inner, net: &Net, path: &std::path::Path, i: &Item) -> Result<()
                 SPEED_MS.fetch_add(t.elapsed().as_millis() as u64, Relaxed);
                 e.progress(|l| l.sent_bytes += n - off);
                 off = n;
+                if off >= size {
+                    return Ok(());
+                }
             }
             // a proxy in between allows less at a time
             Err(Trouble::TooLarge) if e.piece() > 128 * 1024 => e.smaller_piece(),
+            // Damaged on the way, and the server has thrown it away. If the file
+            // is still the one that was agreed to, it simply goes again.
+            Err(Trouble::Mismatch) if hash_reader(File::open(path).map_err(|_| Trouble::Mismatch)?).is_ok_and(|(h, _)| h == i.hash) => return Err(Trouble::Offline),
             Err(t) => return Err(t),
         }
     }
-    Ok(())
 }
 
 fn finished(e: &Inner, c: &mut Connection, id: &str) -> Result<()> {

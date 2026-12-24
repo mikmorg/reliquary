@@ -46,8 +46,11 @@ CREATE TABLE IF NOT EXISTS marks(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 /// same time, hence WAL and the busy timeout. FULL makes a commit survive a
 /// power cut, which is what allows the server to say "safe".
 pub fn open(data: &Path) -> Result<Connection> {
-    let c = Connection::open(data.join("catalogue.sqlite"))?;
+    let mut c = Connection::open(data.join("catalogue.sqlite"))?;
     c.busy_timeout(Duration::from_secs(30))?;
+    // A transaction that reads first and writes later is refused outright when
+    // another thread has written in between. So each takes its turn at the start.
+    c.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     c.pragma_update(None, "journal_mode", "WAL")?;
     c.pragma_update(None, "synchronous", "FULL")?;
     c.pragma_update(None, "foreign_keys", "ON")?;

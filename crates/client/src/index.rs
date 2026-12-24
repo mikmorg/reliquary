@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS own_folders(
 CREATE TABLE IF NOT EXISTS getting(
   id INTEGER PRIMARY KEY, batch INTEGER NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
   dest TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, put TEXT, error TEXT);
+-- asked to be removed, until the server's own list says so too
+CREATE TABLE IF NOT EXISTS asked_here(sid INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS declined(path TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS vanished(folder TEXT NOT NULL, dir TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(folder,dir));
@@ -68,8 +70,11 @@ CREATE TABLE IF NOT EXISTS sent_log(folder TEXT NOT NULL, day INTEGER NOT NULL, 
 
 pub fn open(dir: &Path) -> Result<Connection> {
     std::fs::create_dir_all(dir)?;
-    let c = Connection::open(dir.join("index.sqlite"))?;
+    let mut c = Connection::open(dir.join("index.sqlite"))?;
     c.busy_timeout(Duration::from_secs(60))?;
+    // A transaction that reads first and writes later is refused outright when
+    // another thread has written in between. So each takes its turn at the start.
+    c.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
     c.pragma_update(None, "journal_mode", "WAL")?;
     c.pragma_update(None, "synchronous", "NORMAL")?;
     c.execute_batch(SCHEMA)?;

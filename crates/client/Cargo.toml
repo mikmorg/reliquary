@@ -39,6 +39,9 @@ windows = { version = "0.61", features = [
 
 [dev-dependencies]
 tempfile = "3"
+
+# the end-to-end scenarios need the server, which only runs on Linux
+[target.'cfg(unix)'.dev-dependencies]
 reliquary-server = { path = "../server" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 axum = "0.8"

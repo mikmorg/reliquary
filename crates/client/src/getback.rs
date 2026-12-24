@@ -257,10 +257,11 @@ pub fn item(c: &Connection, sid: i64) -> Result<Value> {
     let f = find_folder(c, &o.folder)?;
     let here = Here::now(c)?;
     let missing = !here.has(&o, root(c, &here, &f).as_deref());
-    let asked: Vec<i64> = index::get(c, "asked")?.unwrap_or_default();
+    let asked = index::get::<Vec<i64>>(c, "asked")?.unwrap_or_default().contains(&sid)
+        || c.query_row("SELECT EXISTS(SELECT 1 FROM asked_here WHERE sid=?1)", [sid], |r| r.get(0))?;
     let mut x = views::item(&Entry { id: o.sid, rel: o.path.clone(), size: o.size, when: o.mtime, saved: false, tick: Tick::Safe, missing });
     x["where"] = json!(place(&f.name, crate::scan::parent(&o.path)));
-    x["asked"] = json!(asked.contains(&sid));
+    x["asked"] = json!(asked);
     x["versions"] = versions(c, sid)?.iter().map(|v| json!({"sid": v.sid, "day": views::day(v.mtime)})).collect();
     Ok(x)
 }
@@ -509,7 +510,7 @@ fn fetch(e: &Inner, net: &crate::net::Net, hash: &str, size: u64, mtime: i64, de
         if at < size {
             let mut r = match net.content(hash, at) {
                 Ok(r) => r,
-                Err(Trouble::Other(_)) => return Err(Fetch::Bad("The archive does not have it any more".into())),
+                Err(Trouble::Missing | Trouble::Other(_)) => return Err(Fetch::Bad("The archive does not have it any more".into())),
                 Err(t) => return Err(Fetch::Net(t)),
             };
             if at > 0 && r.status().as_u16() != 206 {

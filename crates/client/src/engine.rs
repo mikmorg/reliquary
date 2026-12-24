@@ -597,17 +597,19 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     // what became of requests
     let mut handled: Vec<i64> = index::get(c, "handled")?.unwrap_or_default();
     let mut asked: Vec<i64> = vec![];
-
+    // this answer may have been made up before a request of a moment ago arrived
+    let mut heard: Vec<i64> = vec![];
     for r in &a.requests {
         if r.state == "open" {
             asked.extend(&r.ids);
-
+            heard.extend(&r.ids);
             continue;
         }
         if handled.contains(&r.id) {
             continue;
         }
         handled.push(r.id);
+        heard.extend(&r.ids);
         if let Some(f) = &r.folder {
             c.execute("UPDATE folders SET asked_personal=0 WHERE id=?1", [f])?;
             if r.state == "yes" {
@@ -624,6 +626,9 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     }
     index::put(c, "handled", &handled)?;
     index::put(c, "asked", &asked)?;
+    for sid in heard {
+        c.execute("DELETE FROM asked_here WHERE sid=?1", [sid])?;
+    }
     e.changed();
     Ok(())
 }
@@ -1169,9 +1174,7 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         "ask_remove" => {
             let sid = i(&a, "sid")?;
             getback::own(c, sid)?;
-            let mut asked: Vec<i64> = index::get(c, "asked")?.unwrap_or_default();
-            asked.push(sid);
-            index::put(c, "asked", &asked)?;
+            c.execute("INSERT OR IGNORE INTO asked_here VALUES(?1)", [sid])?;
             c.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&NewRequest::Remove { ids: vec![sid] })?])?;
             e.ring();
             Value::Null

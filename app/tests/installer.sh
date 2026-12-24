@@ -5,7 +5,7 @@
 #   xvfb-run -a bash app/tests/installer.sh
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-tmp=$(mktemp -d); trap 'env -i WINEPREFIX="$tmp/w" PATH=/usr/bin wineserver -k 2>/dev/null; rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d); trap 'env -i WINEPREFIX="$tmp/w" PATH=/usr/bin wineserver -k 2>/dev/null || true; rm -rf "$tmp" || true' EXIT
 code=0123456789abcdef0123456789abcdef
 w() { env -i HOME="$tmp" PATH=/usr/bin:/bin:/usr/lib/wine DISPLAY="$DISPLAY" WINEPREFIX="$tmp/w" WINEDEBUG=-all timeout 90 "$@" >/dev/null 2>&1; }
 cp "$root"/target/x86_64-pc-windows-gnu/release/bundle/nsis/Reliquary_*_x64-setup.exe "$tmp/Reliquary ($code@photos.example.org) (1).exe"

@@ -28,7 +28,8 @@ pub struct App {
     /// Held while content moves into or out of the archive.
     pub commit_lock: Arc<Mutex<()>>,
     /// Uploads being written to at this moment.
-    busy: Arc<Mutex<HashSet<String>>>,
+    /// Uploads being received or filed right now.
+    pub busy: Arc<Mutex<HashSet<String>>>,
 }
 
 impl App {
@@ -674,7 +675,7 @@ async fn tus_patch(State(app): State<App>, h: HeaderMap, UrlPath(id): UrlPath<St
     if !app.busy.lock().unwrap().insert(id.clone()) {
         return Err(Fail(StatusCode::LOCKED, code::BAD, "Already receiving this.".into()));
     }
-    let _busy = Busy(app.busy.clone(), id.clone());
+    let busy = Busy(app.busy.clone(), id.clone());
     let mut f = tokio::fs::OpenOptions::new().append(true).open(app.store.upload(&id)).await.map_err(|_| missing())?;
     let mut at = f.metadata().await?.len();
     if at != offset {
@@ -695,6 +696,7 @@ async fn tus_patch(State(app): State<App>, h: HeaderMap, UrlPath(id): UrlPath<St
     if at == size {
         let (a, i) = (app.clone(), id.clone());
         let done = tokio::task::spawn_blocking(move || -> anyhow::Result<Commit> {
+            let _busy = busy; // filing goes on even if the line drops
             let c = db::open(&a.data)?;
             let _g = a.commit_lock.lock().unwrap();
             a.store.commit(&c, &i, &hash, size)

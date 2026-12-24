@@ -1,5 +1,6 @@
 //! The whole path, with a real server, real folders and no window:
 //! joining, reviewing, sending, holding back, losing things, getting them back.
+#![cfg(unix)]
 
 use reliquary_client::discover::Places;
 use reliquary_client::engine::{Engine, Tuning};
@@ -131,6 +132,13 @@ impl Pc {
         let r = self.report(id);
         self.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
         self.folder(id, "everything safe", |f| f["phase"] == 2 && f["sending"].is_null());
+    }
+    fn write_and_add(&self) -> String {
+        self.write("Pictures/a.jpg", b"everything arrived");
+        self.write("Pictures/b.jpg", b"what arrived was damaged");
+        self.write("Pictures/c.jpg", b"still being received");
+        self.write("Pictures/d.jpg", b"nothing odd about this one");
+        self.add("Pictures", "family")
     }
     fn report(&self, id: &str) -> Value {
         self.ok("report", json!({"id": id}))
@@ -348,6 +356,33 @@ fn interrupted_by_everything() {
     pc.wait("the trouble to be over", |s| s["banners"].as_array().unwrap().is_empty());
 }
 
+/// What a server that died, or a line that dropped, can leave behind. None of
+/// it may stop the queue, and none of it may ask the person a second time.
+#[test]
+fn left_over_uploads_sort_themselves_out() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    let id = pc.write_and_add();
+    let r = pc.report(&id);
+    let c = db::open(&h.data).unwrap();
+    let left = |name: &str, whole: &[u8], arrived: &[u8]| {
+        let up = format!("{name:0>32}");
+        let hash = reliquary_common::hash_bytes(whole);
+        c.execute("INSERT INTO uploads VALUES(?1,1,?2,?3,?4)", (&up, hash, whole.len() as i64, reliquary_server::now())).unwrap();
+        fs::write(h.app.store.upload(&up), arrived).unwrap();
+        up
+    };
+    left("a", b"everything arrived", b"everything arrived"); // but it was never filed
+    left("b", b"what arrived was damaged", b"what XXX");
+    let busy = left("c", b"still being received", b"still");
+    h.app.busy.lock().unwrap().insert(busy.clone());
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(pc.report(&id)["add"], 0, "nobody is asked again");
+    h.app.busy.lock().unwrap().remove(&busy);
+    pc.folder(&id, "everything safe", |f| f["already"] == 4 && f["sending"].is_null() && f["pending"] == 0);
+}
+
 #[test]
 fn losing_things_and_getting_them_back() {
     let h = Home::new();
@@ -489,6 +524,38 @@ fn asking_for_removal() {
     db::open(&h.data).unwrap().execute("UPDATE purges SET after=0", []).unwrap();
     jobs::daily(&h.app).unwrap();
     assert!(!h.app.store.blob(&reliquary_common::hash_bytes(b"oops")).exists());
+}
+
+/// The regular word with the server carries a list of open requests. One that
+/// was made up before a request arrived must not make the app forget it.
+#[test]
+fn a_request_is_not_forgotten() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for i in 0..150 {
+        pc.write(&format!("Pictures/p{i}.jpg"), format!("p{i}").as_bytes());
+    }
+    let id = pc.add("Pictures", "family");
+    pc.agree(&id);
+    pc.mine_is(150);
+    let sids: Vec<Value> = (0..150).map(|i| pc.ok("back_search", json!({"q": format!("p{i}.jpg")}))["items"][0]["id"].clone()).collect();
+    for sid in &sids {
+        pc.ok("ask_remove", json!({"sid": sid}));
+        for _ in 0..5 {
+            assert_eq!(pc.ok("back_item", json!({"sid": sid}))["asked"], true);
+            std::thread::sleep(Duration::from_millis(7));
+        }
+    }
+    // and once it is answered, it can be asked again
+    admin::no(&h.data, 1, "No").unwrap();
+    let t = Instant::now();
+    while pc.ok("back_item", json!({"sid": sids[0]}))["asked"] == true {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    pc.ok("ask_remove", json!({"sid": sids[0]}));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(pc.ok("back_item", json!({"sid": sids[0]}))["asked"], true);
 }
 
 #[test]

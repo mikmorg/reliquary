@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-cargo test                                      # common, server and client; about 25 s
+cargo test                                      # common, server and client; about 40 s
 cargo test -p reliquary-client --test family holding_back      # one end-to-end scenario by name
 cargo test -p reliquary-server --test crash     # kill -9 while computers send
 cargo clippy --all-targets
@@ -19,6 +19,7 @@ xvfb-run -a dbus-run-session bash app/tests/update.sh          # self-update, ge
 
 cargo check -p reliquary-client --target x86_64-pc-windows-gnu # most relatives use Windows: check it after touching platform code
 RELIQUARY_WINE=1 xvfb-run -a node app/tests/ui.mjs wide        # the Windows engine through the whole window test
+xvfb-run -a dbus-run-session bash app/tests/movein.sh          # the released AppImage, from invitation to menu entry
 scripts/release.sh 0.2.0                        # signed installers for both systems, into dist/app
 ```
 

@@ -246,6 +246,18 @@ pub fn join_rel(root: &Path, rel: &str) -> PathBuf {
 mod tests {
     use super::*;
     #[test]
+    fn long_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let deep = (0..12).fold(d.path().to_path_buf(), |p, i| p.join(format!("a folder with quite a long name {i}")));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("a"), "a").unwrap();
+        assert!(rename_new(&deep.join("a"), &deep.join("b")).unwrap());
+        std::fs::write(deep.join("a"), "other").unwrap();
+        assert!(!rename_new(&deep.join("a"), &deep.join("b")).unwrap());
+        assert_eq!(std::fs::read(deep.join("b")).unwrap(), b"a");
+    }
+
+    #[test]
     fn never_replaces() {
         let d = tempfile::tempdir().unwrap();
         let (a, b) = (d.path().join("a"), d.path().join("b"));

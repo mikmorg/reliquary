@@ -23,6 +23,8 @@ pub enum Trouble {
     BadInvite,
     Mismatch,
     TooLarge,
+    /// The server has no such thing (any more).
+    Missing,
     Other(String),
 }
 
@@ -36,6 +38,7 @@ impl std::fmt::Display for Trouble {
             Trouble::BadInvite => "This invitation has already been used, or it is too old. Ask for a new one.",
             Trouble::Mismatch => "The file changed while it was being sent.",
             Trouble::TooLarge => "Too much at once.",
+            Trouble::Missing => "The family archive does not have it any more.",
             Trouble::Other(s) => s,
         })
     }
@@ -77,6 +80,10 @@ fn check(r: Response) -> Result<Response, Trouble> {
     if s == StatusCode::PAYLOAD_TOO_LARGE {
         return Err(Trouble::TooLarge);
     }
+    // the server is still busy with what arrived a moment ago: try again later
+    if s == StatusCode::CONFLICT || s == StatusCode::LOCKED {
+        return Err(Trouble::Offline);
+    }
     let e: Option<ApiError> = r.json().ok();
     Err(match e.as_ref().map(|e| e.code.as_str()) {
         Some(code::DISCONNECTED) => Trouble::Disconnected,
@@ -84,6 +91,7 @@ fn check(r: Response) -> Result<Response, Trouble> {
         Some(code::FULL) => Trouble::Full,
         Some(code::BAD_INVITE) => Trouble::BadInvite,
         Some(code::MISMATCH) => Trouble::Mismatch,
+        Some(code::NOT_FOUND) => Trouble::Missing,
         // An answer that is not ours, such as a proxy's error page while the
         // server restarts, means "not reachable", never "disconnected".
         None => Trouble::Offline,
