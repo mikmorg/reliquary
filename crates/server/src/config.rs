@@ -67,6 +67,10 @@ impl Config {
             .with_context(|| format!("No Reliquary here yet: {} is missing. Run \"reliquary init\" first", p.display()))?;
         let mut c: Config = toml::from_str(&text).with_context(|| format!("{} has a mistake in it", p.display()))?;
         c.url = c.url.trim_end_matches('/').to_string();
+        // a container has to listen on its own network, whatever the file says
+        if let Ok(l) = std::env::var("RELIQUARY_LISTEN") {
+            c.listen = l;
+        }
         Ok(c)
     }
 }

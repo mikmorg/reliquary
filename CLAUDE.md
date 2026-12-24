@@ -2,61 +2,56 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Read `docs/BRIEF.md` first.** On 2026-12-22 the owner set aside the design described below (cloud staging on Cloudflare, client-side encryption of everything, a custom client) and narrowed the project to a Dropbox-like way for relatives to put shared family photos, videos and files onto the homelab, assembled from existing tools where possible. Where this file, the ADRs or `docs/research/` conflict with the brief, the brief wins. The sections below are kept for history until a new design is agreed.
+**Read `docs/BRIEF.md` first** (what the owner asked for, in the owner's terms), then `docs/CLIENT.md` (how the app behaves and why). Where anything else conflicts with the brief, the brief wins. `docs/OPERATING.md` is for whoever runs it.
 
-## Project status
+## Commands
 
-Reliquary is in the research & design phase. There is no source code, build system, or test suite yet. When scaffolding is added, replace this section with the real build / lint / test commands (including how to run a single test).
+```bash
+cargo test                                      # common, server and client; about 25 s
+cargo test -p reliquary-client --test family holding_back      # one end-to-end scenario by name
+cargo test -p reliquary-server --test crash     # kill -9 while computers send
+cargo clippy --all-targets
 
-## Purpose
+cargo build && node app/tests/ui.mjs wide       # the real window, engine and server in a browser (also: narrow)
+cargo build -p reliquary-app && xvfb-run -a dbus-run-session node app/tests/app.mjs     # the desktop app itself
+xvfb-run -a bash app/tests/installer.sh         # Windows installer under Wine; build it first
+xvfb-run -a dbus-run-session bash app/tests/update.sh          # self-update, genuine and forged; slow
 
-A cross-platform client application (Windows, macOS, Linux, Android; iOS later) that acts as an *assistant* for making sure a household's keepsakes and important data — photos, videos, documents, scans, records — are backed up to a central backup server running on the owner's homelab.
+cargo check -p reliquary-client --target x86_64-pc-windows-gnu # most relatives use Windows: check it after touching platform code
+RELIQUARY_WINE=1 xvfb-run -a node app/tests/ui.mjs wide        # the Windows engine through the whole window test
+scripts/release.sh 0.2.0                        # signed installers for both systems, into dist/app
+```
 
-The emphasis is on "assistant", not just "sync agent": the client should help non-technical users discover what is worth protecting, tell them plainly what is and is not backed up, and flag problems (stale backups, unreachable server, files that changed but did not upload).
+To try it by hand: `cargo run --bin reliquary -- --data /tmp/r init --url http://127.0.0.1:8460 --organiser Me`, then `serve` and `invite`; and `cargo run -p reliquary-devbridge -- /tmp/app /tmp/home app/ui 8470`, where `/tmp/home` stands in for a home directory.
 
-## Architectural shape (intended)
+`cargo test` and `cargo build` leave out the desktop shell (`app/src-tauri`), which needs WebKitGTK; name it with `-p reliquary-app`.
 
-Three parts (details and rationale in `docs/adr/0001-cloud-staging-on-r2.md`):
+## How it fits together
 
-- **Client** (runs on each family device): discovers keepsakes, keeps a local hash cache, computes dedup IDs, encrypts content and metadata to the homelab public key, uploads, and surfaces backup health to the user. Needs a background service/daemon plus a lightweight UI (tray/menu-bar app on desktop).
-- **Cloud staging (Cloudflare R2 + Workers + D1/Durable Objects + Queues)**: the only internet-facing component. Issues presigned upload URLs, holds the cross-user dedup index and claim/commit state, and briefly stages ciphertext for ingest and for restores. It never sees plaintext content, plaintext hashes, or filenames.
-- **Homelab (Proxmox)**: makes outbound connections only. Pulls staged objects, decrypts, verifies, stores permanently, and keeps the plaintext catalog. It also ingests USB-drive bundles. The storage engine behind it is still open; prefer an existing, proven format over inventing one.
+- **`crates/client` is the app; `app/` is a thin shell.** The window calls one function, `Engine::call(what, args)`, and draws the answer. Decisions belong in the engine, where the `family` tests can reach them. The same window runs in the desktop app and in `devbridge`.
+- **A file's life** is the `state` column in the client's index (`index::st`): skipped, unreadable, cloud, settling, check, new, known, queued, safe. Whether it is held back is a separate column, because it must survive changes of state. `scan` moves files up to new/known, `send::accept` to queued, and only the server's answer to safe.
+- **Threads:** one looks, one sends, one fetches, one keeps house. Each has its own database connection; `Live` holds what is not stored. Never take the database lock while holding `live`.
+- **The server stores each content once** (`store.rs`), and records in `sightings` who has it, under what name, and who may see it. Content is confirmed only after file, directory and catalogue are flushed.
+- **The organiser's command works on the data directory directly**, not over HTTP.
 
-Upload bundles are transport-agnostic: the same encrypted objects and manifest travel via R2, via USB drive (sneakernet, a required feature for seeding large libraries), or potentially via LAN.
+## Rules that must keep holding
 
-Properties the design must hold to:
+Each has a test; do not weaken one to make a change fit.
 
-- Data integrity over everything: backups must be verifiable and restorable; restore is a first-class feature, not an afterthought.
-- Client-side encryption before data leaves the device.
-- Tolerant of intermittent connectivity (devices away from home, flaky mobile networks).
-- Low resource impact on user devices (throttling, battery/metered-network awareness).
+- Nothing but hashes leaves a computer before the person has agreed to that folder, and nothing newer than the report they saw goes with it.
+- The app never changes, moves or deletes a person's files. Getting back never overwrites.
+- "Safe" is said only after the server has confirmed it. Computers can add, never remove or rewrite.
+- A folder that cannot be reached is "not connected", never "everything was deleted".
+- Held-back names never reach the server.
+- A computer that joins as someone who already has things gets nothing until the organiser confirms it.
+- Updates are installed only if signed with the key the app was built with.
 
-## Settled requirements
+Words shown to relatives are plain and kind, say whether anything is lost, and promise no more than is true. The two sharing levels are not encryption, and the app must never suggest that they are.
 
-Decided with the owner; do not relitigate without asking:
+## Not built, on purpose
 
-- **Platforms (v1):** Windows, macOS, Linux, Android. **iOS is deferred** (revisit with the Apple Developer membership), but the client stack must not preclude it. Phones are first-class (camera rolls are the main keepsake source), so desktop-only stacks are out.
-- **Users:** non-technical family members. The owner administers everything centrally; end users should never touch configuration.
-- **Onboarding and distribution (ADR-0002):** each person receives a USB stick with the desktop app and a printed **one-use, expiring invite code** (with QR). Redeeming it creates an account with just a **name and email** (verified by email; no password) and enrolls the first device. The desktop app then runs a **"your other devices" wizard** that guides the person to install on their phone (Play QR carrying a short-lived single-use enrollment token) and other computers (copy installer to a USB stick or download, then a short pairing code), and keeps nudging about declared-but-unprotected devices. Desktop apps install themselves from the stick and self-update; Android ships via Google Play (family closed track). The same stick doubles as the USB seeding transport.
-- **Code signing:** no Apple or Windows code signing for now. Self-updates **must** be signed with the project's own offline key and verified by the app before installing.
-- **Set and forget:** every client self-upgrades silently, including any wrapped or embedded backup engine it ships; after first run a family member never installs or configures anything by hand.
-- **Email:** used for signup verification and backup nudges. Account name, email and device activity times are plaintext in the cloud control plane; file content and metadata are not.
-- **Scale:** 2–10 TB total across 10–25 devices, multiple people.
-- **Server host:** Linux / Proxmox in the homelab; the server side runs as containers or VMs.
-- **Connectivity (ADR-0001):** devices upload to Cloudflare R2 staging from anywhere; the homelab is never exposed and only makes outbound connections. No AWS. USB-drive transport is required; LAN direct is optional. Treat the cloud API as under attack: strong per-device credentials, rate limiting, and **devices can only append backups, never delete or rewrite them**, so a compromised or ransomwared device cannot destroy its own history.
-- **Encryption trust model (ADR-0001):** content and metadata are encrypted on the device to the homelab public key; devices cannot read any backup data. Cross-user dedup uses HMAC(family secret, content), so the cloud sees only opaque IDs. The owner (admin) holds the private key and can decrypt everything; privacy is against outsiders (including the cloud provider), not against the admin.
-- **Deduplication:** whole-file, across all users, based on plaintext content. Clients keep a local cache of file hashes; source locator, filename and mtime are recorded for context (plaintext only at the homelab).
-- **Retention:** keep forever. Deleting a file on a device never removes the backed-up copy; pruning is a manual admin action only.
-- **v1 assistant features:** auto-discovery of keepsakes (propose what to protect rather than making users pick folders), plain-language per-person backup health, proactive nudges (stale device, not yet backed up, storage issues), and a **scheduled audit** (e.g. quarterly) that re-runs discovery and asks "anything new we should cover?": new folders or drives with keepsake-looking content, new devices, and known devices that have gone silent. An admin dashboard is not a v1 goal.
-- **v1 data sources:** files on the device only (including the phone photo library). Pulling from iCloud / Google Photos and email / social-media exports is on the roadmap, so keep the source layer pluggable.
-- **Restore:** performed by the admin in v1; no end-user restore UI yet. v1 focus is getting data safely *in*. Restores are delivered by re-encrypting to the target device's own key and staging in an expiring R2 prefix.
-- **Off-site copy of the homelab:** out of scope for now; handled by the owner's separate plans and to be revisited in a later phase.
+Phone apps (store fees), Google's photo chooser (needs the owner's own Google project), browsing what others shared, encryption against the organiser. Windows code signing is undecided.
 
-## Open decisions
+## History
 
-Record the outcome here (or in `docs/adr/`) as each is decided:
-
-- Client stack able to cover desktop + Android now and iOS later (e.g. Flutter, Kotlin Multiplatform, or a shared Rust core with native/Tauri shells). Planned as ADR-0003.
-- Homelab storage engine behind the ingest service (plain content-addressed store vs. an existing format such as restic/Kopia).
-- Per-device credential format and revocation, homelab keypair custody, dedup-secret rotation, and the email sending provider (not AWS).
-- Whether to build the LAN-direct transport.
+`docs/adr`, `docs/research`, `docs/spec`, `docs/design`, `docs/security` and `spikes` belong to an earlier design (cloud staging, client-side encryption) that the owner set aside on 2026-12-22. Keep them, but do not follow them.

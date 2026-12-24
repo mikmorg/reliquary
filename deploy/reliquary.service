@@ -1,0 +1,29 @@
+# Without Docker: copy the program to /usr/local/bin/reliquary, then
+#   useradd --system --home /var/lib/reliquary reliquary
+#   install -d -o reliquary -m 700 /var/lib/reliquary
+#   sudo -u reliquary reliquary init --url https://… --organiser …
+#   cp deploy/reliquary.service /etc/systemd/system/ && systemctl enable --now reliquary
+[Unit]
+Description=Reliquary, the family archive
+After=network-online.target
+Wants=network-online.target
+# do not start, and fill the wrong disk, while the archive's disk is not mounted
+RequiresMountsFor=/var/lib/reliquary
+
+[Service]
+User=reliquary
+ExecStart=/usr/local/bin/reliquary --data /var/lib/reliquary serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/reliquary
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

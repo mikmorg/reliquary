@@ -209,7 +209,9 @@ fn keep_updated(app: AppHandle, e: Eng) {
     use tauri_plugin_updater::UpdaterExt;
     let Some(key) = UPDATE_KEY.filter(|k| !k.is_empty()) else { return };
     tauri::async_runtime::spawn(async move {
-        tokio_sleep(Duration::from_secs(60)).await;
+        // the update test is in more of a hurry; the released app ignores this
+        let hurry = cfg!(debug_assertions) && std::env::var_os("RELIQUARY_HURRY").is_some();
+        tokio_sleep(Duration::from_secs(if hurry { 2 } else { 60 })).await;
         loop {
             if let Some(url) = e.server() {
                 let r: anyhow::Result<bool> = async {
@@ -235,7 +237,7 @@ fn keep_updated(app: AppHandle, e: Eng) {
                     }
                 }
             }
-            tokio_sleep(Duration::from_secs(6 * 3600)).await;
+            tokio_sleep(Duration::from_secs(if hurry { 2 } else { 6 * 3600 })).await;
         }
     });
 }
