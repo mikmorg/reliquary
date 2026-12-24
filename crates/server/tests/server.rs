@@ -1,0 +1,343 @@
+//! The server as the computers and the organiser meet it, over real HTTP.
+
+use reliquary_common::api::*;
+use reliquary_common::hash_bytes;
+use reliquary_server::{admin, api::App, config::Config, db, jobs};
+use reqwest::blocking::{Client, Response};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+struct T {
+    _d: tempfile::TempDir,
+    data: PathBuf,
+    url: String,
+    app: App,
+    http: Client,
+    _rt: tokio::runtime::Runtime,
+}
+
+fn start() -> T {
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    admin::init(&data, "https://archive.example.org", "Mike").unwrap();
+    let mut cfg = Config::load(&data).unwrap();
+    cfg.keep_free_gb = 0;
+    let app = App::open(data.clone(), cfg).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let l = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let a = app.clone();
+    rt.spawn(async move { axum::serve(l, reliquary_server::api::router(a)).await.unwrap() });
+    T { _d: d, data, url, app, http: Client::new(), _rt: rt }
+}
+
+struct Pc<'a> {
+    t: &'a T,
+    token: String,
+}
+
+fn code(link_text: &str) -> String {
+    link_text.split("/join/").nth(1).unwrap().split_whitespace().next().unwrap().to_string()
+}
+
+impl T {
+    fn join_raw(&self, code: &str, pc: &str) -> Response {
+        let j = json!({"code": code, "computer": pc, "os": "Windows 11", "version": "0.1.0"});
+        self.http.post(format!("{}/api/v1/join", self.url)).json(&j).send().unwrap()
+    }
+    fn join(&self, name: &str, pc: &str, new: bool) -> (Pc<'_>, Joined) {
+        let c = code(&admin::invite(&self.data, name, new).unwrap());
+        let j: Joined = self.join_raw(&c, pc).json().unwrap();
+        (Pc { t: self, token: j.token.clone() }, j)
+    }
+}
+
+impl Pc<'_> {
+    fn req(&self, m: &str, p: &str) -> reqwest::blocking::RequestBuilder {
+        self.t.http.request(m.parse().unwrap(), format!("{}{p}", self.t.url)).bearer_auth(&self.token)
+    }
+    fn post(&self, p: &str, v: Value) -> Response {
+        self.req("POST", p).json(&v).send().unwrap()
+    }
+    fn folder(&self, id: &str, level: &str) -> u16 {
+        let f = json!({"id": id, "name": format!("Folder {id}"), "path": "C:/x", "level": level});
+        self.req("PUT", &format!("/api/v1/folders/{id}")).json(&f).send().unwrap().status().as_u16()
+    }
+    fn create(&self, body: &[u8], claim: &str) -> Response {
+        use std::fmt::Write;
+        let mut b = String::new();
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for c in claim.as_bytes().chunks(3) {
+            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            for i in 0..=c.len() {
+                let _ = write!(b, "{}", A[(n >> (18 - 6 * i) & 63) as usize] as char);
+            }
+        }
+        self.req("POST", "/api/v1/uploads").header("Upload-Length", body.len()).header("Upload-Metadata", format!("hash {b}")).send().unwrap()
+    }
+    fn patch(&self, loc: &str, off: u64, part: &[u8]) -> Response {
+        self.req("PATCH", loc)
+            .header("Upload-Offset", off)
+            .header("Content-Type", "application/offset+octet-stream")
+            .body(part.to_vec())
+            .send()
+            .unwrap()
+    }
+    fn send(&self, folder: &str, path: &str, body: &[u8]) -> String {
+        let h = hash_bytes(body);
+        let r = self.create(body, &h);
+        if r.status() == 201 {
+            let loc = r.headers()["location"].to_str().unwrap().to_string();
+            assert_eq!(self.patch(&loc, 0, body).status(), 204);
+        }
+        let a = self.see(folder, path, &h, 100);
+        assert_eq!(a.safe, [h.clone()]);
+        h
+    }
+    fn see(&self, folder: &str, path: &str, h: &str, mtime: i64) -> SightingsAnswer {
+        self.post("/api/v1/sightings", json!({"folder": folder, "items": [{"path": path, "hash": h, "size": 1, "mtime": mtime}]})).json().unwrap()
+    }
+    fn held(&self, h: &str) -> Option<Held> {
+        let a: HeldAnswer = self.post("/api/v1/held", json!({"hashes": [h]})).json().unwrap();
+        a.held.into_iter().next()
+    }
+    fn mine(&self) -> MineAnswer {
+        self.req("GET", "/api/v1/mine").send().unwrap().json().unwrap()
+    }
+    fn fetch(&self, h: &str) -> Response {
+        self.req("GET", &format!("/api/v1/content/{h}")).send().unwrap()
+    }
+    fn checkin(&self) -> Response {
+        self.post("/api/v1/checkin", json!({"version": "0.1.0", "safe": 5, "waiting": 2, "failing": 0, "held_back": 1, "update_failing_secs": null}))
+    }
+}
+
+#[test]
+fn invitations_work_once_and_run_out() {
+    let t = start();
+    let c = code(&admin::invite(&t.data, "Maria", false).unwrap());
+    let page = t.http.get(format!("{}/join/{c}", t.url)).send().unwrap();
+    assert!(page.status().is_success() && page.text().unwrap().contains("Hello, Maria"));
+    let j: Joined = t.join_raw(&c, "Laptop").json().unwrap();
+    assert_eq!((j.person.as_str(), j.organiser.as_str(), j.waiting), ("Maria", "Mike", false));
+    assert_eq!(t.join_raw(&c, "Laptop").status(), 410, "a second use");
+    assert_eq!(t.http.get(format!("{}/join/{c}", t.url)).send().unwrap().status(), 410);
+    // a newer invitation replaces an unused older one, and time runs out
+    let a = code(&admin::invite(&t.data, "Dad", false).unwrap());
+    let b = code(&admin::invite(&t.data, "Dad", false).unwrap());
+    assert_eq!(t.join_raw(&a, "x").status(), 410);
+    db::open(&t.data).unwrap().execute("UPDATE invites SET expires=1 WHERE used IS NULL", []).unwrap();
+    assert_eq!(t.join_raw(&b, "x").status(), 410);
+    assert_eq!(t.join_raw("nonsense", "x").status(), 410);
+    // typing slips are caught instead of making a new person
+    assert!(admin::invite(&t.data, "Marai", true).unwrap_err().to_string().contains("There is: Dad, Maria"));
+    assert!(admin::invite(&t.data, "maria", false).unwrap_err().to_string().contains("already has a computer"));
+}
+
+#[test]
+fn uploads_resume_and_are_checked() {
+    let t = start();
+    let (pc, _) = t.join("Maria", "Laptop", false);
+    pc.folder("f1", "family");
+    let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let h = hash_bytes(&body);
+    assert!(pc.held(&h).is_none());
+    assert_eq!(pc.see("f1", "a.bin", &h, 1).missing, [h.clone()], "nothing is safe before it has arrived");
+    let r = pc.create(&body, &h);
+    assert_eq!(r.status(), 201);
+    let loc = r.headers()["location"].to_str().unwrap().to_string();
+    assert_eq!(pc.patch(&loc, 0, &body[..70_000]).headers()["upload-offset"], "70000");
+    assert_eq!(pc.patch(&loc, 0, &body[..10]).status(), 409, "wrong offset");
+    // asking again gives the same place to carry on from
+    assert_eq!(pc.create(&body, &h).headers()["location"].to_str().unwrap(), loc);
+    assert_eq!(pc.req("HEAD", &loc).send().unwrap().headers()["upload-offset"], "70000");
+    assert!(pc.held(&h).is_none());
+    assert_eq!(pc.patch(&loc, 70_000, &body[70_000..]).status(), 204);
+    assert!(pc.held(&h).is_some());
+    assert_eq!(pc.create(&body, &h).headers()["reliquary-held"], "1", "no second upload");
+    // lies about the content are refused
+    let claim = hash_bytes(b"something else");
+    let loc = pc.create(b"not that", &claim).headers()["location"].to_str().unwrap().to_string();
+    assert_eq!(pc.patch(&loc, 0, b"not that").status().as_u16(), 460);
+    assert!(pc.held(&claim).is_none());
+    // more than promised is refused
+    let loc = pc.create(b"abc", &hash_bytes(b"abc")).headers()["location"].to_str().unwrap().to_string();
+    assert_eq!(pc.patch(&loc, 0, b"abcdef").status(), 400);
+    // another computer cannot touch the upload
+    let (dad, _) = t.join("Dad", "PC", false);
+    assert_eq!(dad.req("HEAD", &loc).send().unwrap().status(), 404);
+}
+
+#[test]
+fn people_see_only_what_they_should() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    maria.folder("m-fam", "family");
+    maria.folder("m-own", "personal");
+    dad.folder("d1", "family");
+    let beach = maria.send("m-fam", "beach.jpg", b"beach");
+    let tax = maria.send("m-own", "tax.pdf", b"tax");
+    // names only for what was shared with the family
+    assert_eq!(dad.held(&beach).unwrap().by.as_deref(), Some("Maria"));
+    assert_eq!(dad.held(&tax).unwrap().by, None);
+    assert_eq!(maria.held(&tax).unwrap().by.as_deref(), Some("you"));
+    // Dad can fetch neither, and cannot use Maria's folder
+    assert_eq!(dad.fetch(&beach).status(), 404);
+    assert_eq!(dad.fetch(&tax).status(), 404);
+    assert_eq!(dad.folder("m-fam", "family"), 404);
+    let r = dad.post("/api/v1/sightings", json!({"folder": "m-own", "items": []}));
+    assert_eq!(r.status(), 404);
+    let ids: Vec<i64> = maria.mine().items.iter().map(|m| m.id).collect();
+    assert_eq!(dad.post("/api/v1/requests", json!({"kind": "remove", "ids": ids})).status(), 404);
+    assert!(dad.mine().items.is_empty());
+    // the same content seen by Dad becomes his too, without an upload
+    assert_eq!(dad.see("d1", "copy.jpg", &beach, 1).safe, [beach.clone()]);
+    assert_eq!(dad.fetch(&beach).bytes().unwrap().as_ref(), b"beach");
+    // part of a file, for carrying on after an interruption
+    let r = maria.req("GET", &format!("/api/v1/content/{beach}")).header("Range", "bytes=2-").send().unwrap();
+    assert_eq!((r.status().as_u16(), r.bytes().unwrap().as_ref()), (206, &b"ach"[..]));
+    // no token, wrong token, silly paths
+    assert_eq!(t.http.get(format!("{}/api/v1/mine", t.url)).send().unwrap().status(), 401);
+    assert_eq!(Pc { t: &t, token: "x".into() }.fetch(&beach).status(), 401);
+    let bad = json!({"folder": "m-fam", "items": [{"path": "../../etc/passwd", "hash": beach, "size": 1, "mtime": 1}]});
+    assert_eq!(maria.post("/api/v1/sightings", bad).status(), 400);
+    assert_eq!(t.http.get(format!("{}/update/file/..%2Freliquary.toml", t.url)).send().unwrap().status(), 404);
+}
+
+#[test]
+fn opening_up_is_immediate_and_closing_is_a_request() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    maria.folder("f", "personal");
+    let h = maria.send("f", "a.jpg", b"a");
+    assert_eq!(dad.held(&h).unwrap().by, None);
+    maria.folder("f", "family");
+    assert_eq!(dad.held(&h).unwrap().by.as_deref(), Some("Maria"));
+    // simply saying "personal" does not take it back
+    maria.folder("f", "personal");
+    assert_eq!(dad.held(&h).unwrap().by.as_deref(), Some("Maria"));
+    let r: RequestState = maria.post("/api/v1/requests", json!({"kind": "personal", "folder": "f"})).json().unwrap();
+    let again: RequestState = maria.post("/api/v1/requests", json!({"kind": "personal", "folder": "f"})).json().unwrap();
+    assert_eq!(r.id, again.id, "asking twice is one request");
+    assert!(admin::todo(&t.data).unwrap().contains("made personal again"));
+    admin::yes(&t.data, r.id).unwrap();
+    assert_eq!(dad.held(&h).unwrap().by, None);
+    assert_eq!(maria.mine().folders[0].level, Level::Personal);
+}
+
+#[test]
+fn a_new_computer_waits_for_the_organiser() {
+    let t = start();
+    let (old, _) = t.join("Maria", "Old laptop", false);
+    old.folder("f", "personal");
+    let h = old.send("f", "passport.pdf", b"passport");
+    let (new, j) = t.join("Maria", "Laptop", true);
+    assert!(j.waiting);
+    for r in [new.req("GET", "/api/v1/mine").send().unwrap(), new.fetch(&h), new.post("/api/v1/held", json!({"hashes": [h]}))] {
+        assert_eq!(r.status(), 403);
+    }
+    let c: CheckedIn = new.checkin().json().unwrap();
+    assert!(c.waiting && c.requests.is_empty());
+    // the organiser is told at once, with the command and no deciding link
+    jobs::minute(&t.app).unwrap();
+    let mail: String = std::fs::read_dir(t.data.join("unsent")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+    assert!(mail.contains("Maria has a new computer") && mail.contains("reliquary yes 1") && !mail.contains("http"), "{mail}");
+    let said = admin::yes(&t.data, 1).unwrap();
+    assert!(said.contains("reliquary disconnect \"Maria\" \"Old laptop\""), "{said}");
+    assert_eq!(new.fetch(&h).bytes().unwrap().as_ref(), b"passport");
+    assert_eq!(new.mine().folders[0].computer, "Old laptop");
+    admin::disconnect(&t.data, "maria", "old laptop").unwrap();
+    assert_eq!(old.checkin().status(), 401);
+    assert!(new.checkin().status().is_success());
+    // and a refused one never gets in
+    let (thief, _) = t.join("Maria", "Laptop", true);
+    admin::no(&t.data, 2, "").unwrap();
+    assert_eq!(thief.checkin().status(), 401);
+    assert!(admin::yes(&t.data, 2).is_err(), "answered once");
+}
+
+#[test]
+fn removing_undoing_and_deleting_for_good() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    maria.folder("m", "family");
+    dad.folder("d", "family");
+    let only = maria.send("m", "only.jpg", b"only maria");
+    let both = maria.send("m", "both.jpg", b"both");
+    dad.send("d", "both.jpg", b"both");
+    let rev = maria.mine().rev;
+    let ids: Vec<i64> = maria.mine().items.iter().map(|m| m.id).collect();
+    let r: RequestState = maria.post("/api/v1/requests", json!({"kind": "remove", "ids": ids})).json().unwrap();
+    assert_eq!(maria.fetch(&only).status(), 200, "nothing changes until the organiser agrees");
+    admin::yes(&t.data, r.id).unwrap();
+    assert_eq!(maria.fetch(&only).status(), 404);
+    let m = maria.mine();
+    let mut want = vec![only.clone(), both.clone()];
+    want.sort();
+    let mut removed = m.removed.clone();
+    removed.sort();
+    assert!(m.items.is_empty() && m.rev != rev && removed == want);
+    admin::undo(&t.data, r.id).unwrap();
+    assert_eq!(maria.fetch(&only).status(), 200);
+    assert_eq!(maria.mine().items.len(), 2);
+    // again, and this time the days pass
+    let r: RequestState = maria.post("/api/v1/requests", json!({"kind": "remove", "ids": ids})).json().unwrap();
+    admin::yes(&t.data, r.id).unwrap();
+    jobs::daily(&t.app).unwrap();
+    assert!(t.app.store.blob(&only).exists(), "not before its time");
+    db::open(&t.data).unwrap().execute("UPDATE purges SET after=0", []).unwrap();
+    jobs::daily(&t.app).unwrap();
+    assert!(!t.app.store.blob(&only).exists());
+    assert_eq!(dad.fetch(&both).status(), 200, "Dad's copy stays");
+    assert!(admin::undo(&t.data, r.id).unwrap().contains("1 item had already been deleted"));
+    assert_eq!(maria.fetch(&both).status(), 200);
+}
+
+#[test]
+fn the_organiser_can_copy_things_out_as_of_a_day() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    maria.folder("f", "personal");
+    let old = maria.send("f", "sub/letter.docx", b"first draft");
+    db::open(&t.data).unwrap().execute("UPDATE sightings SET seen_at=1764547200", []).unwrap(); // 1 Dec 2025
+    maria.send("f", "sub/letter.docx", b"second draft");
+    let out = t.data.join("out-then");
+    let said = admin::get(&t.data, "maria", Some("2025-12-31"), &out, None).unwrap();
+    assert!(said.contains("Copied 1 item"), "{said}");
+    let p = "Laptop/Folder f/sub/letter.docx";
+    assert_eq!(std::fs::read(out.join(p)).unwrap(), b"first draft");
+    let now = t.data.join("out-now");
+    admin::get(&t.data, "maria", None, &now, None).unwrap();
+    assert_eq!(std::fs::read(now.join(p)).unwrap(), b"second draft");
+    assert!(admin::get(&t.data, "maria", None, &now, None).unwrap().contains("left alone"));
+    // damage is found, reported and never handed out
+    std::fs::write(t.app.store.blob(&old), b"rubbish").unwrap();
+    let v = admin::verify(&t.data, false).unwrap();
+    assert!(v.contains("1 wrong") && v.contains("Maria: sub/letter.docx"), "{v}");
+    assert!(maria.held(&old).is_none(), "so the computer sends it again");
+}
+
+#[test]
+fn status_rules_and_a_full_disk() {
+    let t = start();
+    assert!(admin::status(&t.data).unwrap().contains("Nobody has been invited"));
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    maria.folder("f", "family");
+    maria.send("f", "a.jpg", b"a");
+    let c: CheckedIn = maria.checkin().json().unwrap();
+    assert!(c.rules.contains("@largest 50 GB") && !c.archive_full);
+    let s = admin::status(&t.data).unwrap();
+    assert!(s.contains("Maria: 1 item safe") && s.contains("2 waiting for their OK") && s.contains("1 held back"), "{s}");
+    // a server with no room says so, and tells the organiser once
+    let mut cfg = Config::load(&t.data).unwrap();
+    cfg.keep_free_gb = 1_000_000;
+    let full = App::open(t.data.clone(), cfg).unwrap();
+    jobs::minute(&full).unwrap();
+    jobs::minute(&full).unwrap();
+    let n = std::fs::read_dir(t.data.join("unsent")).unwrap().count();
+    assert_eq!(n, 1);
+}

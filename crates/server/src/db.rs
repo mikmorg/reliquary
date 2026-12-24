@@ -1,0 +1,77 @@
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+use std::time::Duration;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS persons(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created INTEGER NOT NULL,
+  removals INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS computers(
+  id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES persons(id), name TEXT NOT NULL, os TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+  version TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS invites(
+  code_hash TEXT PRIMARY KEY, person INTEGER NOT NULL REFERENCES persons(id), expires INTEGER NOT NULL,
+  created INTEGER NOT NULL, used INTEGER);
+CREATE TABLE IF NOT EXISTS blobs(
+  hash TEXT PRIMARY KEY, size INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'ok',
+  checked INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS folders(
+  id TEXT PRIMARY KEY, person INTEGER NOT NULL REFERENCES persons(id), computer INTEGER NOT NULL, name TEXT NOT NULL,
+  path TEXT NOT NULL, level TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, settings TEXT NOT NULL DEFAULT '{}',
+  created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sightings(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL,
+  path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, seen_at INTEGER NOT NULL,
+  level TEXT NOT NULL, removed INTEGER, UNIQUE(computer, folder, path, hash));
+CREATE INDEX IF NOT EXISTS sightings_hash ON sightings(hash);
+CREATE INDEX IF NOT EXISTS sightings_person ON sightings(person, id);
+CREATE TABLE IF NOT EXISTS reports(
+  id INTEGER PRIMARY KEY, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL, at INTEGER NOT NULL,
+  body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS requests(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, person INTEGER NOT NULL, computer INTEGER, folder TEXT, ids TEXT NOT NULL DEFAULT '[]',
+  state TEXT NOT NULL DEFAULT 'open', reason TEXT, created INTEGER NOT NULL, decided INTEGER);
+CREATE TABLE IF NOT EXISTS purges(hash TEXT PRIMARY KEY, after INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS uploads(
+  id TEXT PRIMARY KEY, computer INTEGER NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS news(
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL, urgent INTEGER NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, mailed INTEGER);
+CREATE INDEX IF NOT EXISTS news_key ON news(key, created);
+CREATE TABLE IF NOT EXISTS marks(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+";
+
+/// Open the catalogue. The service and the organiser's command use it at the
+/// same time, hence WAL and the busy timeout. FULL makes a commit survive a
+/// power cut, which is what allows the server to say "safe".
+pub fn open(data: &Path) -> Result<Connection> {
+    let c = Connection::open(data.join("catalogue.sqlite"))?;
+    c.busy_timeout(Duration::from_secs(30))?;
+    c.pragma_update(None, "journal_mode", "WAL")?;
+    c.pragma_update(None, "synchronous", "FULL")?;
+    c.pragma_update(None, "foreign_keys", "ON")?;
+    c.execute_batch(SCHEMA)?;
+    Ok(c)
+}
+
+pub fn mark(c: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(c.query_row("SELECT value FROM marks WHERE key=?1", [key], |r| r.get(0)).optional()?)
+}
+pub fn set_mark(c: &Connection, key: &str, value: &str) -> Result<()> {
+    c.execute("INSERT INTO marks VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=?2", params![key, value])?;
+    Ok(())
+}
+
+/// Something the organiser should hear about. The key stops the same news from
+/// being repeated within `quiet` seconds.
+pub fn news(c: &Connection, key: &str, urgent: bool, quiet: i64, text: &str) -> Result<bool> {
+    let now = crate::now();
+    let recent: bool =
+        c.query_row("SELECT EXISTS(SELECT 1 FROM news WHERE key=?1 AND created>?2)", params![key, now - quiet], |r| r.get(0))?;
+    if recent {
+        return Ok(false);
+    }
+    c.execute("INSERT INTO news(key,urgent,text,created) VALUES(?1,?2,?3,?4)", params![key, urgent, text, now])?;
+    Ok(true)
+}
