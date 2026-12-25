@@ -8,8 +8,14 @@ use std::path::{Path, PathBuf};
 /// A JPEG no larger than `side`. Uses Windows' own previews where it can, so
 /// iPhone photos, videos and documents show as they do in File Explorer.
 pub fn make(src: &Path, side: u32) -> Result<Vec<u8>> {
+    // the same on every computer: few have a preview for PDFs of their own
+    if reliquary_common::kinds::ext(&src.to_string_lossy()) == "pdf" {
+        return encode(crate::peek::pdf(src, side).map_err(|_| anyhow::anyhow!("no preview"))?);
+    }
+    // of a mailbox, a database or a zip file there is no picture to be had
     #[cfg(windows)]
-    if let Ok(v) = shell(src, side) {
+    if !matches!(Kind::of(&src.to_string_lossy()), Kind::Other | Kind::Archive | Kind::Program)
+        && let Ok(v) = shell(src, side) {
         return Ok(v);
     }
     if Kind::of(&src.to_string_lossy()) != Kind::Picture {

@@ -121,12 +121,27 @@ The three are views of the same files. Something held back in one view is held b
 **How a group is shown** depends on what is in it:
 
 - **Mostly pictures or videos:** as pictures, under a heading for each day, each day with its own tick.
-- **Anything else:** as a plain list. Each row has a tick, a small label for the kind of file, the name, the folder it is in, its date and its size.
+- **Anything else:** as a plain list, in order of folder and name, under a heading for each folder with its own tick. Each row has a tick, a small label for the kind of file, the name, its date and its size. "Newer version" marks a file of which an earlier version is at home already.
 
-**How one item is shown:** a picture as a picture; a document as its first page; anything else as its name and details. A button opens the file in its usual program, for a proper look.
+**Find by name** stands above the folders in the report and inside each folder. It looks in the names of files and folders, and one tick holds back everything it finds.
 
-**"Worth a look"** is worked out on the computer from file names, sizes and other plain facts. The contents of files are not read or analysed.
+**How one item is shown:** a picture as a picture, and otherwise as much of the beginning as is needed to recognise it:
 
+| Kind of file | What is shown |
+|---|---|
+| PDF | The first page |
+| Word, LibreOffice, text, web page, presentation | The opening text |
+| Excel, LibreOffice, CSV | The first rows of the first sheet |
+| Saved email; mailbox in the common text format | Who, when, subject, text and names of attachments; a list of the first messages |
+| Zip and similar | What is inside: names and sizes |
+| Outlook mailbox, database, older Word file, drawing and so on | One sentence on what it is |
+| Anything locked with its own password | That it is locked, and that the archive does not keep the password |
+
+This is made on the person's own computer, only for the one item they opened, and is neither sent anywhere nor used to decide anything. (First pages of PDFs, and files fetched from the archive for a look, are kept for a while in the app's own folder, like the previews of pictures.) A button opens the file in its usual program, for a proper look.
+
+**"Worth a look"** is worked out on the computer from file names, sizes and other plain facts. The contents of files are not analysed.
+
+- **Newer versions of files that are at home already**, so that edits stand apart from new files.
 - **The largest files**, as a list with sizes. These decide how long sending takes.
 - **Names that suggest something personal**: tax, bank, payslip, passport, medical, insurance, passwords. Most useful for a folder the whole family will see.
 - **Saved from the internet or from messages**: things the person did not make themselves.
@@ -169,7 +184,7 @@ Known limit: matching is by identical content. The same picture saved twice in d
 
 Three layers. The first match decides.
 
-1. **Built in, always on.** Hidden and system files, temporary and partial files, operating-system clutter (`Thumbs.db`, `desktop.ini`, `.DS_Store`, `~$*`, `*.tmp`, `*.part`, `*.crdownload`), programs and installers, the app's own files.
+1. **Built in, always on.** Hidden and system files, temporary and partial files, operating-system clutter (`Thumbs.db`, `desktop.ini`, `.DS_Store`, `~$*`, `*.tmp`, `*.part`, `*.crdownload`), programs and installers, parts of programs that can be downloaded again (`node_modules`), the app's own files.
 2. **Set by the organiser for the whole family.** Which kinds of file are accepted at all (default: photos, videos, documents, scans), a largest file size, and any family-wide exclusions. Relatives see these as locked lines marked "set by the family organiser".
 3. **Chosen by the person, per folder or album.**
    - Plain switches, on by default: skip screenshots; skip pictures too small to be photos.
@@ -202,8 +217,8 @@ The owner first described two modes, one for a relative with little feel for tec
 
 After either path the app sits in the tray and everything else is the same.
 
-- **Where it looks:** Pictures, Videos, Desktop, Documents, Downloads, the iCloud Photos folder if present, and other drives in the computer. It skips system and program folders.
-- **What counts as a collection:** a folder, with its sub-folders, that holds more than a handful of photos, videos or documents after the ignore rules are applied. Small scatterings are not listed.
+- **Where it looks:** Pictures, Videos, Desktop, Documents, Downloads, the iCloud Photos folder if present, other folders beside those (such as Genealogy or Dropbox), and other drives in the computer. It skips system folders, program folders and code.
+- **What counts as a collection:** a folder, with its sub-folders, that holds a dozen photos, videos, documents or recordings after the ignore rules are applied. In Documents, on the Desktop and in the person's own folders, four papers are enough: letters and accounts are fewer than photos, and weigh more. "Papers" means PDFs, Word files, spreadsheets, family trees and the like, not the text and web pages that come with programs.
 - **Yes** makes the collection a watched folder. **No** is remembered, and that collection is not offered again.
 - **"Ask me first"** means each collection's report is shown for agreement before sending, and so are later batches of new files. **"Just add them"** means the app sends without showing the report first, and gives a short summary afterwards ("This week, 42 photos were added"). The answer becomes the starting setting for every folder, and can be changed later from the tray menu or per folder.
 - **Every day:** the app starts with the computer and brings the watched folders up to date at start-up and through the day.
@@ -230,6 +245,8 @@ After the first agreement:
   - **Default: they wait for an OK.** One notice ("6 new items appeared in Pictures"), a short report, one button. At most one notice a day per folder.
   - **Option, per folder: "Add new items without asking me".** Offered on the notice and on the folder's line on the Home screen; off until the person ticks it; can be unticked at any time. The ignore rules still apply, and the app still records what it sent, shown as a summary ("12 items were added from Pictures this week").
 - **Changed files** (same name, new content) are treated as new items. The earlier version stays in the archive.
+  - **Large files that keep changing**, such as mailboxes and databases (50 MB or more), are looked at again at most once a week, because every version is kept whole. The report lists them under "Changing all the time".
+- **A file that another program keeps to itself** (Outlook and its mailbox) is listed as "Open in Outlook. It goes in soon after that is closed", and is tried again every quarter of an hour.
 - **Renamed or moved files** have the same content, so they count as already safe. Only a new sighting is recorded.
 - **Deleted files**: nothing happens in the archive.
 - **A folder that is not there** (unplugged drive, unreachable network share) shows "not connected". It is never read as "everything was deleted".
@@ -512,6 +529,7 @@ Built and tested by program: everything above except the phone apps and Google's
 - iCloud for Windows with a real library (the test above).
 - A real Windows computer. The Windows program and installer were tested under Wine, which does not cover Smart App Control, SmartScreen or the real WebView2.
 - Copying from a phone by cable. The copying itself is tested; talking to a real phone is not.
+- Previews of papers were tested with files made by LibreOffice, not by Microsoft Office. A file held open was tested under Wine, not with a real Outlook.
 - Google exports as Google makes them today. Tested with archives built to the same pattern.
 - Sending email through a real mail account.
 

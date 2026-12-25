@@ -22,10 +22,30 @@ const VIDEO: &[&str] = &[
     "mp4", "mov", "m4v", "avi", "mkv", "wmv", "mpg", "mpeg", "3gp", "3g2", "webm", "mts", "m2ts", "vob", "flv", "dv", "mod",
 ];
 const SOUND: &[&str] = &["mp3", "m4a", "wav", "flac", "ogg", "oga", "opus", "aac", "wma", "amr", "aif", "aiff", "mid"];
-const DOCUMENT: &[&str] = &[
-    "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "pages", "numbers", "key",
-    "epub", "mobi", "eml", "msg", "vcf", "ics", "wps", "wpd", "pub", "xps", "html", "htm", "mht", "one", "ged", "tex", "djvu",
+/// Things people write, keep and make, under the heading each is listed by.
+const DOCUMENT: &[(&str, &[&str])] = &[
+    ("PDF documents", &["pdf", "xps", "djvu"]),
+    ("Word documents", &["doc", "docx", "docm", "dot", "dotx", "odt", "ott", "sxw", "rtf", "pages", "wps", "wpd", "wri", "abw"]),
+    ("Spreadsheets", &["xls", "xlsx", "xlsm", "xlsb", "ods", "sxc", "csv", "tsv", "numbers", "wks", "wk1", "qpw"]),
+    ("Presentations", &["ppt", "pptx", "pps", "ppsx", "odp", "key"]),
+    ("Saved emails", &["eml", "emlx", "msg"]),
+    ("Contacts and calendars", &["vcf", "ics"]),
+    ("Books", &["epub", "mobi", "azw", "azw3", "fb2", "cbz", "cbr"]),
+    ("Family trees", &["ged", "gedz", "gramps", "ftm", "ftmb", "paf", "rmgc", "rmtree"]),
+    ("Drawings and designs", &["ai", "eps", "indd", "cdr", "xcf", "afdesign", "afphoto", "afpub", "dwg", "dxf", "skp", "odg", "vsd", "vsdx", "kra", "pub"]),
+    ("Sheet music", &["mscz", "mscx", "sib", "musx", "mxl", "musicxml", "gp", "gp5"]),
+    ("Maps and routes", &["gpx", "kml", "kmz", "tcx", "fit"]),
+    ("Notes and other text", &["txt", "md", "html", "htm", "mht", "mhtml", "one", "onepkg", "enex", "tex"]),
 ];
+/// Not documents, but worth calling by name.
+const OTHER: &[(&str, &[&str])] = &[
+    ("Mailboxes", &["pst", "ost", "olm", "mbox", "mbx", "dbx", "nsf"]),
+    ("Databases and accounts", &["mdb", "accdb", "sqlite", "sqlite3", "db", "odb", "kdbx", "kdb", "qbw", "qbb", "qdf", "mny", "gnucash", "ofx", "qif"]),
+];
+fn under(table: &[(&'static str, &[&str])], e: &str) -> Option<&'static str> {
+    table.iter().find(|(_, v)| v.contains(&e)).map(|x| x.0)
+}
+
 const ARCHIVE: &[&str] = &["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "iso", "dmg", "img"];
 const PROGRAM: &[&str] = &[
     "exe", "msi", "msix", "appx", "dll", "sys", "bat", "cmd", "com", "scr", "ps1", "vbs", "lnk", "url", "appimage", "deb", "rpm",
@@ -49,7 +69,7 @@ impl Kind {
             Kind::Video
         } else if SOUND.contains(&e) {
             Kind::Sound
-        } else if DOCUMENT.contains(&e) {
+        } else if under(DOCUMENT, e).is_some() {
             Kind::Document
         } else if ARCHIVE.contains(&e) {
             Kind::Archive
@@ -95,16 +115,43 @@ pub fn heading(name: &str) -> &'static str {
         Kind::Sound => "Music and sound",
         Kind::Archive => "Zip files and archives",
         Kind::Program => "Programs",
-        Kind::Other => "Other files",
-        Kind::Document => match ext(name).as_str() {
-            "pdf" => "PDF documents",
-            "doc" | "docx" | "odt" | "rtf" | "pages" | "wps" | "wpd" => "Word documents",
-            "xls" | "xlsx" | "ods" | "csv" | "numbers" => "Spreadsheets",
-            "ppt" | "pptx" | "odp" | "key" => "Presentations",
-            "eml" | "msg" => "Saved emails",
-            _ => "Other documents",
-        },
+        Kind::Other => under(OTHER, &ext(name)).unwrap_or("Other files"),
+        Kind::Document => under(DOCUMENT, &ext(name)).unwrap_or("Notes and other text"),
     }
+}
+
+/// Something a person wrote or was sent, as opposed to the loose text and web
+/// pages that come with programs. A few of these are already a collection.
+pub fn is_paper(name: &str) -> bool {
+    Kind::of(name) == Kind::Document && heading(name) != "Notes and other text"
+}
+
+/// What a file is, in a sentence, for kinds whose inside cannot be shown.
+pub fn about(name: &str) -> Option<&'static str> {
+    Some(match ext(name).as_str() {
+        "pst" | "olm" => "An Outlook mailbox: mail, contacts and calendar together in one file.",
+        "ost" => "Outlook's own copy of a mailbox that is kept by the mail provider.",
+        "mbox" | "mbx" | "dbx" | "nsf" => "A mailbox: many emails together in one file.",
+        "msg" => "An email saved from Outlook.",
+        "doc" | "wps" | "wpd" | "wri" | "sxw" => "A document from an older word processor.",
+        "xls" | "xlsb" | "wks" | "wk1" | "qpw" | "sxc" => "A spreadsheet from an older program.",
+        "ppt" | "pps" => "A presentation from an older version of PowerPoint.",
+        "pages" | "numbers" | "key" => "A document made on an Apple device.",
+        "one" | "onepkg" => "A OneNote notebook.",
+        "kdbx" | "kdb" => "A password safe. It stays locked with its own password.",
+        "mdb" | "accdb" | "odb" | "sqlite" | "sqlite3" | "db" => "A database that belongs to another program.",
+        "qbw" | "qbb" | "qdf" | "mny" | "gnucash" => "The books of an accounting program.",
+        "iso" | "img" | "dmg" => "A copy of a whole disc.",
+        "7z" | "rar" | "bz2" | "xz" => "Several files packed into one.",
+        _ => match heading(name) {
+            "Books" => "An electronic book.",
+            "Family trees" => "A family tree, from a genealogy program.",
+            "Drawings and designs" => "A drawing or design.",
+            "Sheet music" => "Written music.",
+            "Maps and routes" => "A map or a route.",
+            _ => return None,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -119,5 +166,9 @@ mod tests {
         assert_eq!(Kind::of(".jpg"), Kind::Other);
         assert_eq!(heading("t.xlsx"), "Spreadsheets");
         assert_eq!(heading("t.pdf"), "PDF documents");
+        assert_eq!((Kind::of("Smith.FTM"), heading("Smith.ftm")), (Kind::Document, "Family trees"));
+        assert_eq!((Kind::of("archive.pst"), heading("archive.pst")), (Kind::Other, "Mailboxes"));
+        assert!(is_paper("letter.docx") && !is_paper("readme.txt") && !is_paper("a.jpg"));
+        assert!(about("archive.pst").is_some() && about("letter.docx").is_none());
     }
 }

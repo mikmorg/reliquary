@@ -2,8 +2,8 @@
 //! for reviewing what would be sent and for getting things back.
 
 use chrono::{DateTime, Datelike};
-use reliquary_common::kinds::{Kind, heading};
-use serde::Deserialize;
+use reliquary_common::kinds::{self, Kind, heading};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -27,11 +27,16 @@ pub struct Entry {
     pub tick: Tick,
     /// For getting back: no longer on this computer.
     pub missing: bool,
+    /// An earlier version of it is at home already.
+    pub changed: bool,
 }
 
 impl Entry {
     pub fn name(&self) -> &str {
         self.rel.rsplit('/').next().unwrap_or(&self.rel)
+    }
+    pub fn dir(&self) -> &str {
+        crate::scan::parent(&self.rel)
     }
     /// The first folder on the way, or "." for files directly in the folder.
     pub fn sub(&self) -> &str {
@@ -43,15 +48,19 @@ impl Entry {
 }
 
 /// Which files are meant: the whole of a sub-folder, one group of it, or a day.
-#[derive(Deserialize, Default, Clone, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Sel {
     pub sub: Option<String>,
     pub view: Option<String>,
     pub key: Option<String>,
-    /// One of the "worth a look" groups: big, personal, saved.
+    /// One of the "worth a look" groups: changed, big, personal, saved.
     pub special: Option<String>,
     pub day: Option<String>,
+    /// Only what lies directly in this folder.
+    pub dir: Option<String>,
+    /// Only what has all these words in its name or in its folders' names.
+    pub find: Option<String>,
     /// Only what is held back.
     pub held: bool,
 }
@@ -97,6 +106,16 @@ pub fn select<'a>(all: &'a [Entry], s: &Sel) -> Vec<&'a Entry> {
     if let Some(d) = &s.day {
         v.retain(|e| day(e.when) == *d);
     }
+    if let Some(d) = &s.dir {
+        v.retain(|e| e.dir() == d);
+    }
+    if let Some(q) = &s.find {
+        let words: Vec<String> = q.to_lowercase().split_whitespace().map(String::from).collect();
+        v.retain(|e| {
+            let l = e.rel.to_lowercase();
+            words.iter().all(|w| l.contains(w.as_str()))
+        });
+    }
     if s.held {
         v.retain(|e| e.tick == Tick::Held);
     }
@@ -121,8 +140,29 @@ fn special<'a>(v: &[&'a Entry], which: &str) -> Vec<&'a Entry> {
         }
         "personal" => v.iter().copied().filter(|e| crate::meta::personal(&e.rel)).collect(),
         "saved" => v.iter().copied().filter(|e| e.saved).collect(),
+        "changed" => v.iter().copied().filter(|e| e.changed).collect(),
         _ => vec![],
     }
+}
+
+/// So that "Letter 2" comes before "Letter 10".
+fn natural(t: &str) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = vec![(0, String::new())];
+    let mut digits = false;
+    for c in t.to_lowercase().chars() {
+        if let Some(d) = c.to_digit(10) {
+            if !digits {
+                out.push((0, String::new()));
+            }
+            let n = &mut out.last_mut().unwrap().0;
+            *n = n.saturating_mul(10).saturating_add(d as u64);
+            digits = true;
+        } else {
+            digits = false;
+            out.last_mut().unwrap().1.push(c);
+        }
+    }
+    out
 }
 
 fn mostly_visual(v: &[&Entry]) -> bool {
@@ -131,26 +171,20 @@ fn mostly_visual(v: &[&Entry]) -> bool {
 }
 
 fn kinds(v: &[&Entry]) -> String {
-    let mut m: HashMap<&str, usize> = HashMap::new();
+    let mut m: HashMap<String, usize> = HashMap::new();
     for e in v {
-        let w = match heading(e.name()) {
-            "PDF documents" => "PDFs",
-            "Word documents" => "Word documents",
-            "Pictures" => "pictures",
-            "Videos" => "videos",
-            "Spreadsheets" => "spreadsheets",
-            "Presentations" => "presentations",
-            "Music and sound" => "music and sound",
-            "Zip files and archives" => "zip files",
-            "Saved emails" => "saved emails",
-            "Other documents" => "other documents",
-            _ => "other files",
+        let h = heading(e.name());
+        let w = match h {
+            "PDF documents" => "PDFs".to_string(),
+            "Word documents" => h.to_string(),
+            "Zip files and archives" => "zip files".to_string(),
+            _ => h.to_lowercase(),
         };
         *m.entry(w).or_default() += 1;
     }
     let mut k: Vec<_> = m.into_iter().collect();
-    k.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    k.iter().take(2).map(|x| x.0).collect::<Vec<_>>().join(" and ")
+    k.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    k.into_iter().take(2).map(|x| x.0).collect::<Vec<_>>().join(" and ")
 }
 
 /// One line for a group, with everything needed to draw its tick.
@@ -170,7 +204,7 @@ pub fn inside(all: &[Entry], sub: &str, view: Option<&str>, pointers: bool) -> V
     let view = view.filter(|x| ["folder", "date", "kind"].contains(x)).unwrap_or_else(|| default_view(&v));
     let mut look = vec![];
     if pointers {
-        for (k, title) in [("big", "The 20 largest files"), ("personal", "Names that suggest something personal"), ("saved", "Saved from the internet or from messages")] {
+        for (k, title) in [("changed", "Newer versions of files that are at home already"), ("big", "The 20 largest files"), ("personal", "Names that suggest something personal"), ("saved", "Saved from the internet or from messages")] {
             let g = special(&v, k);
             if !g.is_empty() {
                 look.push(card(title, json!({"sub": sub, "special": k}), &g));
@@ -205,6 +239,7 @@ pub fn item(e: &Entry) -> Value {
     let ext = reliquary_common::kinds::ext(e.name()).to_uppercase();
     json!({
         "id": e.id, "name": e.name(), "dir": e.rel.rsplit_once('/').map(|x| x.0).unwrap_or(""), "size": e.size, "day": day(e.when),
+        "text": crate::peek::is_text(e.name()), "about": kinds::about(e.name()), "changed": e.changed,
         "badge": if ext.is_empty() { "FILE".to_string() } else { ext.chars().take(4).collect() },
         "visual": Kind::of(e.name()).is_visual(), "video": Kind::of(e.name()) == Kind::Video,
         "tick": match e.tick { Tick::Go => "go", Tick::Held => "held", Tick::Safe => "safe" }, "missing": e.missing,
@@ -214,44 +249,50 @@ pub fn item(e: &Entry) -> Value {
 /// A screenful of a group. Pictures come as pictures under a heading for each
 /// day; anything else, and the largest files, as a plain list.
 pub fn page(all: &[Entry], s: &Sel, title: &str, upto: usize) -> Value {
-    let v = select(all, s);
-    let grid = s.special.as_deref() != Some("big") && mostly_visual(&v);
+    let mut v = select(all, s);
+    let big = s.special.as_deref() == Some("big");
+    let grid = !big && mostly_visual(&v);
     let mut days: Vec<Value> = vec![];
+    // papers are looked for by folder and name, not by the day they were written
+    let mut dirs: Vec<Value> = vec![];
+    if !grid && !big && s.view.as_deref() != Some("date") {
+        v.sort_by_cached_key(|e| (natural(e.dir()), natural(e.name())));
+        let mut of: Vec<(&str, Vec<&Entry>)> = vec![];
+        for e in &v {
+            match of.last_mut().filter(|x| x.0 == e.dir()) {
+                Some(x) => x.1.push(e),
+                None => of.push((e.dir(), vec![e])),
+            }
+        }
+        // a heading over every single file would only be in the way
+        if s.dir.is_none() && of.len() > 1 && v.len() >= of.len() * 2 {
+            let shown: std::collections::HashSet<&str> = v.iter().take(upto).map(|e| e.dir()).collect();
+            for (d, files) in of.iter().filter(|x| shown.contains(x.0)) {
+                let below = s.sub.as_deref().map_or(*d, |sub| d.strip_prefix(sub).unwrap_or(d).trim_start_matches('/'));
+                let title = if below.is_empty() { "Not in a folder of its own".to_string() } else { below.replace('/', " › ") };
+                let sel = serde_json::to_value(Sel { dir: Some(d.to_string()), ..s.clone() }).unwrap();
+                let mut c = card(&title, sel, files);
+                c["dir"] = json!(d);
+                dirs.push(c);
+            }
+        }
+    }
     if grid {
         let mut last = String::new();
         for e in v.iter().take(upto) {
             let d = day(e.when);
             if d != last {
                 let of: Vec<&Entry> = v.iter().copied().filter(|x| day(x.when) == d).collect();
-                let mut sel = json!(null);
-                if let Value::Object(mut o) = serde_json::to_value(SelOut::from(s)).unwrap() {
-                    o.insert("day".into(), json!(d));
-                    sel = Value::Object(o);
-                }
+                let sel = serde_json::to_value(Sel { day: Some(d.clone()), ..s.clone() }).unwrap();
                 days.push(card(&d, sel, &of));
                 last = d;
             }
         }
     }
     json!({
-        "title": title, "all": card(title, serde_json::to_value(SelOut::from(s)).unwrap(), &v), "grid": grid, "days": days,
+        "title": title, "all": card(title, serde_json::to_value(s).unwrap(), &v), "grid": grid, "days": days, "dirs": dirs,
         "items": v.iter().take(upto).map(|e| item(e)).collect::<Vec<_>>(), "total": v.len(),
     })
-}
-
-#[derive(serde::Serialize)]
-struct SelOut<'a> {
-    sub: &'a Option<String>,
-    view: &'a Option<String>,
-    key: &'a Option<String>,
-    special: &'a Option<String>,
-    day: &'a Option<String>,
-    held: bool,
-}
-impl<'a> From<&'a Sel> for SelOut<'a> {
-    fn from(s: &'a Sel) -> Self {
-        SelOut { sub: &s.sub, view: &s.view, key: &s.key, special: &s.special, day: &s.day, held: s.held }
-    }
 }
 
 #[cfg(test)]
@@ -259,7 +300,7 @@ mod tests {
     use super::*;
 
     fn e(id: i64, rel: &str, when: i64, size: u64) -> Entry {
-        Entry { id, rel: rel.into(), size, when, saved: false, tick: Tick::Go, missing: false }
+        Entry { id, rel: rel.into(), size, when, saved: false, tick: Tick::Go, missing: false, changed: false }
     }
     const Y: i64 = 31_557_600;
 

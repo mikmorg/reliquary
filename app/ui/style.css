@@ -84,6 +84,14 @@ label.line { display: flex; gap: 10px; align-items: center; min-height: 44px; fo
 .view { position: relative; width: 100%; min-height: 220px; max-height: 60vh; border-radius: 12px; background: var(--accent-soft); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .view img { max-width: 100%; max-height: 60vh; object-fit: contain; display: block; }
 .view em { position: absolute; font-style: normal; font-weight: 700; color: #fff; background: rgba(20,28,34,.82); padding: 8px 14px; border-radius: 8px; }
+.view.paper { display: block; overflow: auto; background: var(--bg); border: 1px solid var(--line); padding: 16px 18px; }
+.view.paper pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; } .view.paper p { margin: 0 0 10px; }
+.view.paper table { border-collapse: collapse; } .view.paper td { border: 1px solid var(--line); padding: 4px 8px; vertical-align: top; } .view.paper tr:first-child td { font-weight: 700; }
+.view.paper ul { list-style: none; margin: 0 0 10px; padding: 0; } .view.paper li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; overflow-wrap: anywhere; } .view.paper li .small { white-space: nowrap; }
+.view.paper em { position: sticky; bottom: 0; float: right; }
+.view.page { display: block; overflow: auto; border: 1px solid var(--line); } .view.page img { width: 100%; max-height: none; } .view.page em { position: sticky; bottom: 10px; float: right; margin-right: 10px; }
+.rep .find { grid-column: 2; }
+.find { display: flex; gap: 8px; align-items: center; margin: 6px 0 10px; } .find .search { flex: 1; min-width: 0; }
 .view .none { padding: 24px; color: var(--muted); text-align: center; }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg button { flex: 1 1 auto; font-size: 15px; min-height: 44px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 10px; background: transparent; }

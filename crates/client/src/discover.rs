@@ -4,7 +4,7 @@ use crate::engine::Inner;
 use crate::{index, meta, platform};
 use anyhow::Result;
 use reliquary_common::api::Level;
-use reliquary_common::kinds::Kind;
+use reliquary_common::kinds::{Kind, is_paper};
 use reliquary_common::rules::{Rules, Switches};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use std::time::UNIX_EPOCH;
 
 /// Fewer than this is a scattering, not a collection.
 const ENOUGH: u64 = 12;
+/// Letters and accounts are fewer than photos, and weigh more.
+const FEW_PAPERS: u64 = 4;
 
 /// The usual places on this computer. Tests put them somewhere else.
 #[derive(Clone, Debug)]
@@ -103,20 +105,40 @@ struct Tally {
     pictures: u64,
     videos: u64,
     documents: u64,
+    sound: u64,
     other: u64,
+    /// Documents of the kinds a person makes, see `kinds::is_paper`.
+    papers: u64,
+    /// How many of all these would be taken in a folder for the whole family.
+    family: u64,
     first: i32,
     last: i32,
 }
 impl Tally {
     fn all(&self) -> u64 {
-        self.pictures + self.videos + self.documents + self.other
+        self.pictures + self.videos + self.documents + self.sound + self.other
+    }
+    /// Is this worth asking about?
+    fn enough(&self, papers: u64) -> bool {
+        self.all() - self.other >= ENOUGH || self.papers >= papers
+    }
+    /// For a place where programs keep things too: only clear signs count.
+    fn clearly(&self, papers: u64) -> bool {
+        self.pictures + self.videos >= ENOUGH || (self.papers >= papers && self.papers * 2 >= self.all())
+    }
+    /// How many would be taken at the level it starts with.
+    fn count(&self) -> u64 {
+        if self.level() == Level::Family { self.family } else { self.all() }
     }
     fn what(&self) -> String {
-        let mut v = vec![(self.pictures, "photos"), (self.videos, "videos"), (self.documents, "documents")];
+        let mut v = vec![(self.pictures, "photos"), (self.videos, "videos"), (self.documents, "documents"), (self.sound, "music"), (self.other, "other files")];
+        if self.level() == Level::Family {
+            v.pop();
+        }
         v.retain(|x| x.0 * 20 >= self.all().max(1));
         v.sort_by_key(|x| std::cmp::Reverse(x.0));
         let w: Vec<_> = v.iter().map(|x| x.1).collect();
-        let n = self.all();
+        let n = self.count();
         let about = if n >= 1000 { n / 100 * 100 } else if n >= 100 { n / 10 * 10 } else { n };
         let words = match w.len() {
             0 => "files".to_string(),
@@ -134,8 +156,14 @@ impl Tally {
     }
     /// Photos and videos start as shared with the family, documents do not.
     fn level(&self) -> Level {
-        if self.pictures + self.videos > self.documents + self.other { Level::Family } else { Level::Personal }
+        if self.pictures + self.videos > self.documents + self.sound { Level::Family } else { Level::Personal }
     }
+}
+
+/// Someone's program, kept with its history. It is kept elsewhere as a rule,
+/// and can still be chosen by hand.
+fn is_code(p: &Path) -> bool {
+    p.join(".git").exists()
 }
 
 fn tally(e: &Inner, rules: &Rules, root: &Path, leave: &[PathBuf]) -> Tally {
@@ -151,7 +179,7 @@ fn tally(e: &Inner, rules: &Rules, root: &Path, leave: &[PathBuf]) -> Tally {
             continue;
         }
         if x.file_type().is_dir() {
-            let looks_like_software = ["node_modules", "Program Files", "Program Files (x86)", "Windows", "AppData", "venv", ".git", "steamapps"].contains(&x.file_name().to_string_lossy().as_ref());
+            let looks_like_software = is_code(x.path()) || ["Program Files", "Program Files (x86)", "Windows", "AppData", "venv", ".git", "steamapps"].contains(&x.file_name().to_string_lossy().as_ref());
             if leave.iter().any(|l| l == x.path()) || looks_like_software || rules.skip_dir(&rel).is_some() {
                 it.skip_current_dir();
             }
@@ -162,14 +190,17 @@ fn tally(e: &Inner, rules: &Rules, root: &Path, leave: &[PathBuf]) -> Tally {
         }
         let Ok(m) = x.metadata() else { continue };
         let kind = Kind::of(&rel);
-        // a scattering of text files is part of some program, not a keepsake
-        if rules.skip_file(&rel, m.len(), Level::Family, Switches::default()).is_some() || (kind == Kind::Picture && m.len() < 20_000) {
+        let skipped = |l| rules.skip_file(&rel, m.len(), l, Switches::default()).is_some();
+        if skipped(Level::Personal) || (kind == Kind::Picture && m.len() < 20_000) {
             continue;
         }
+        t.family += !skipped(Level::Family) as u64;
+        t.papers += is_paper(&rel) as u64;
         match kind {
             Kind::Picture => t.pictures += 1,
             Kind::Video => t.videos += 1,
             Kind::Document => t.documents += 1,
+            Kind::Sound => t.sound += 1,
             _ => t.other += 1,
         }
         if t.all() % 200 == 0 {
@@ -203,30 +234,44 @@ pub fn search(e: &Inner, c: &Connection) -> Result<Vec<Finding>> {
 
     let mut out = vec![];
     let mut add = |name: String, path: &Path, place: String, kind: &str, t: Tally| {
-        if t.all() >= ENOUGH {
-            out.push(Finding { name, path: path.to_string_lossy().into(), place, count: t.all(), what: t.what(), years: t.years(), level: t.level(), kind: kind.into() });
+        if t.count() > 0 {
+            out.push(Finding { name, path: path.to_string_lossy().into(), place, count: t.count(), what: t.what(), years: t.years(), level: t.level(), kind: kind.into() });
         }
     };
     if let Some(p) = icloud.filter(|p| wanted(p)) {
         let t = tally(e, &rules, &p, &[]);
-        add("iPhone photos (iCloud)".into(), &p, "kept up to date by iCloud".into(), "icloud", t);
+        if t.enough(ENOUGH) {
+            add("iPhone photos (iCloud)".into(), &p, "kept up to date by iCloud".into(), "icloud", t);
+        }
     }
     for (name, p) in places.usual() {
         if p.is_dir() && wanted(p) {
             let others: Vec<PathBuf> = leave.iter().filter(|l| *l != p).cloned().collect();
             let t = tally(e, &rules, p, &others);
-            add(name.into(), p, format!("in your {name} folder"), "plain", t);
+            if t.enough(if ["Documents", "Desktop"].contains(&name) { FEW_PAPERS } else { ENOUGH }) {
+                add(name.into(), p, format!("in your {name} folder"), "plain", t);
+            }
+        }
+    }
+    // folders people made beside the usual ones: Genealogy, Scans, Dropbox
+    for x in std::fs::read_dir(&places.home).into_iter().flatten().flatten() {
+        let (p, name) = (x.path(), x.file_name().to_string_lossy().into_owned());
+        if !x.file_type().is_ok_and(|t| t.is_dir()) || leave.contains(&p) || !wanted(&p) || rules.skip_dir(&name).is_some() || is_code(&p) || refuse(&places, &p).is_some() {
+            continue;
+        }
+        let t = tally(e, &rules, &p, &leave);
+        if t.clearly(FEW_PAPERS) {
+            add(name, &p, "beside your Documents folder".into(), "plain", t);
         }
     }
     for (label, root) in &places.drives {
         for x in std::fs::read_dir(root).into_iter().flatten().flatten() {
             let (p, name) = (x.path(), x.file_name().to_string_lossy().into_owned());
-            if !p.is_dir() || !wanted(&p) || rules.skip_dir(&name).is_some() || refuse(&places, &p).is_some() {
+            if !p.is_dir() || !wanted(&p) || rules.skip_dir(&name).is_some() || is_code(&p) || refuse(&places, &p).is_some() {
                 continue;
             }
             let t = tally(e, &rules, &p, &leave);
-            // on other drives only photos and videos are taken as a sign
-            if t.pictures + t.videos >= ENOUGH {
+            if t.clearly(ENOUGH) {
                 add(name, &p, format!("on {label}"), "plain", t);
             }
         }

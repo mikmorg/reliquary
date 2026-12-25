@@ -97,7 +97,7 @@ fn entries(c: &Connection, here: &Here, f: &OwnFolder) -> Result<Vec<Entry>> {
     let rows: Vec<Own> = c.prepare_cached(&format!("SELECT {OCOLS} FROM own o WHERE folder=?1 AND latest=1"))?.query_map([&f.id], own_row)?.collect::<Result<_, _>>()?;
     Ok(rows
         .into_iter()
-        .map(|o| Entry { id: o.sid, missing: !here.has(&o, r.as_deref()), rel: o.path, size: o.size, when: o.mtime, saved: false, tick: Tick::Safe })
+        .map(|o| Entry { id: o.sid, missing: !here.has(&o, r.as_deref()), rel: o.path, size: o.size, when: o.mtime, saved: false, tick: Tick::Safe, changed: false })
         .collect())
 }
 
@@ -209,7 +209,7 @@ pub fn search(c: &Connection, q: &str) -> Result<Value> {
         {
             let (rel, size, mtime, held, state) = row?;
             if hit(format!("{} {rel} {}", f.name, views::day(mtime))) {
-                let e = Entry { id: 0, rel, size: size as u64, when: mtime, saved: false, tick: Tick::Go, missing: false };
+                let e = Entry { id: 0, rel, size: size as u64, when: mtime, saved: false, tick: Tick::Go, missing: false, changed: false };
                 let mut x = views::item(&e);
                 x["where"] = json!(place(&f.name, crate::scan::parent(&e.rel)));
                 x["status"] = json!(if held > 0 { "held" } else if state == 7 { "sending" } else { "unsent" });
@@ -259,7 +259,7 @@ pub fn item(c: &Connection, sid: i64) -> Result<Value> {
     let missing = !here.has(&o, root(c, &here, &f).as_deref());
     let asked = index::get::<Vec<i64>>(c, "asked")?.unwrap_or_default().contains(&sid)
         || c.query_row("SELECT EXISTS(SELECT 1 FROM asked_here WHERE sid=?1)", [sid], |r| r.get(0))?;
-    let mut x = views::item(&Entry { id: o.sid, rel: o.path.clone(), size: o.size, when: o.mtime, saved: false, tick: Tick::Safe, missing });
+    let mut x = views::item(&Entry { id: o.sid, rel: o.path.clone(), size: o.size, when: o.mtime, saved: false, tick: Tick::Safe, missing, changed: false });
     x["where"] = json!(place(&f.name, crate::scan::parent(&o.path)));
     x["asked"] = json!(asked);
     x["versions"] = versions(c, sid)?.iter().map(|v| json!({"sid": v.sid, "day": views::day(v.mtime)})).collect();

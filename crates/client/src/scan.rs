@@ -23,7 +23,11 @@ struct Old {
     gone: bool,
     tiny: Option<bool>,
     hashed: bool,
+    since: i64,
 }
+
+/// Why a large file that changes all the time is not looked at just now.
+pub const OFTEN: &str = "Changes often";
 
 pub fn parent(rel: &str) -> &str {
     rel.rsplit_once('/').map(|x| x.0).unwrap_or("")
@@ -63,8 +67,8 @@ fn connected(c: &Connection, f: &Folder) -> Result<bool> {
 fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
     let rules = e.rules();
     let mut old: HashMap<String, Old> = HashMap::new();
-    for row in c.prepare("SELECT rel,id,size,mtime_ns,state,gone IS NOT NULL,tiny,hash IS NOT NULL FROM files WHERE folder=?1")?.query_map([&f.id], |r| {
-        Ok((r.get::<_, String>(0)?, Old { id: r.get(1)?, size: r.get(2)?, ns: r.get(3)?, state: r.get(4)?, gone: r.get(5)?, tiny: r.get(6)?, hashed: r.get(7)? }))
+    for row in c.prepare("SELECT rel,id,size,mtime_ns,state,gone IS NOT NULL,tiny,hash IS NOT NULL,since FROM files WHERE folder=?1")?.query_map([&f.id], |r| {
+        Ok((r.get::<_, String>(0)?, Old { id: r.get(1)?, size: r.get(2)?, ns: r.get(3)?, state: r.get(4)?, gone: r.get(5)?, tiny: r.get(6)?, hashed: r.get(7)?, since: r.get(8)? }))
     })? {
         let (k, v) = row?;
         old.insert(k, v);
@@ -134,9 +138,15 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
              ON CONFLICT(folder,rel) DO UPDATE SET size=?5,mtime=?6,mtime_ns=?7,state=0,held=0,hash=NULL,reason=?8,layer=?9,tiny=?10,gone=NULL",
         )?;
         let mut take = tx.prepare(
-            "INSERT INTO files(folder,rel,dir,name,size,mtime,mtime_ns,state,tiny) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-             ON CONFLICT(folder,rel) DO UPDATE SET size=?5,mtime=?6,mtime_ns=?7,state=?8,tiny=?9,hash=NULL,held=0,reason=NULL,layer=NULL,gone=NULL,by=NULL",
+            "INSERT INTO files(folder,rel,dir,name,size,mtime,mtime_ns,state,tiny,reason) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(folder,rel) DO UPDATE SET size=?5,mtime=?6,mtime_ns=?7,state=?8,tiny=?9,hash=NULL,held=0,reason=?10,layer=NULL,gone=NULL,by=NULL",
         )?;
+        // when each large file last went home, for those that keep changing
+        let mut sent = tx.prepare("SELECT MAX(seen_at) FROM own WHERE folder=?1 AND path=?2")?;
+        let mut lately = |rel: &str, o: &Old| -> rusqlite::Result<bool> {
+            let there: i64 = sent.query_row(params![f.id, rel], |r| r.get::<_, Option<i64>>(0))?.unwrap_or(0);
+            Ok(now() - there.max(if o.state == st::SAFE { o.since } else { 0 }) < e.tune.often)
+        };
         let mut back = tx.prepare("UPDATE files SET gone=NULL WHERE id=?1")?;
         let mut unread = tx.prepare(
             "INSERT INTO files(folder,rel,dir,name,size,mtime,mtime_ns,state,reason) VALUES(?1,?2,?3,?4,0,0,0,1,?5)
@@ -185,7 +195,10 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
                 skip.execute(params![f.id, rel, parent(rel), name, size, mtime, ns, s.reason, layer(s.layer), tiny])?;
                 continue;
             }
-            let state = if stand_in {
+            let often = size >= e.tune.large && !stand_in && same.is_none_or(|o| o.state == st::SETTLING) && was.as_ref().map(|o| lately(rel, o)).transpose()?.unwrap_or(false);
+            let state = if often {
+                st::SETTLING
+            } else if stand_in {
                 st::CLOUD
             } else if t - (if first { mtime } else { platform::arrived(m) }) < e.tune.settle && mtime <= t && same.is_none_or(|o| !o.hashed) {
                 settling = true;
@@ -199,7 +212,7 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
                 }
                 continue;
             }
-            take.execute(params![f.id, rel, parent(rel), name, size, mtime, ns, state, tiny])?;
+            take.execute(params![f.id, rel, parent(rel), name, size, mtime, ns, state, tiny, often.then_some(OFTEN)])?;
         }
         // what is left in `old` is no longer there
         let mut lost = tx.prepare("UPDATE files SET gone=?2 WHERE id=?1 AND gone IS NULL")?;
@@ -248,7 +261,13 @@ fn hash(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
             rows.push(match r {
                 Ok((h, true)) => (*id, rel, Some(h), None, meta::taken(&p, rel).unwrap_or(0), meta::saved(&p, rel)),
                 Ok((_, false)) => (*id, rel, None, None, 0, false),
-                Err(err) => (*id, rel, None, Some(plain(&err)), 0, false),
+                Err(err) => {
+                    let why = plain(&err, rel);
+                    if why.starts_with(BUSY) {
+                        e.scan_later(&f.id, e.tune.busy);
+                    }
+                    (*id, rel, None, Some(why), 0, false)
+                }
             });
         }
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -288,10 +307,21 @@ fn hash(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
     Ok(())
 }
 
-fn plain(e: &std::io::Error) -> String {
-    #[cfg(windows)]
-    if e.raw_os_error() == Some(32) || e.raw_os_error() == Some(33) {
-        return "Open in another program".into();
+const BUSY: &str = "Open in";
+/// Some programs let nobody else read a file while they have it open.
+fn plain(e: &std::io::Error, name: &str) -> String {
+    if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
+        let ext = reliquary_common::kinds::ext(name);
+        let who = match ext.as_str() {
+            "pst" | "ost" => "Outlook",
+            "doc" | "docx" | "docm" | "rtf" => "Word",
+            "xls" | "xlsx" | "xlsm" => "Excel",
+            "ppt" | "pptx" => "PowerPoint",
+            "mdb" | "accdb" => "Access",
+            "qbw" => "QuickBooks",
+            _ => "another program",
+        };
+        return format!("{BUSY} {who}. It goes in soon after that is closed");
     }
     match e.kind() {
         std::io::ErrorKind::PermissionDenied => "No permission to read it".into(),
@@ -416,4 +446,19 @@ fn vanished(c: &Connection, f: &Folder) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// Outlook lets nobody else read its mailbox while it runs.
+    #[test]
+    fn a_file_in_use_is_named_as_such() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("archive.pst");
+        std::fs::write(&p, "mail").unwrap();
+        let _open = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&p).unwrap();
+        let e = std::fs::File::open(&p).unwrap_err();
+        assert_eq!(super::plain(&e, "archive.pst"), "Open in Outlook. It goes in soon after that is closed");
+    }
 }

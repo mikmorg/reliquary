@@ -76,6 +76,8 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - **Cohesion:** the owner does not want several tools joined together; relatives should deal with one thing.
 - **Nextcloud:** not set up, and judged too difficult for non-technical relatives.
 
+- **Files that are not photos or videos** (owner, 2026-12-24): "Do what you can to improve the workflow for those types of files." What was done is in `docs/CLIENT.md`, mainly under "Looking inside a very large folder".
+
 ## Built
 
 - On 2026-12-24 the owner said "build everything". The app and its server were built purpose-made, in this repository, on that instruction. This settled the earlier question of Immich or a purpose-built app for collection; Immich and presentation stay set aside.

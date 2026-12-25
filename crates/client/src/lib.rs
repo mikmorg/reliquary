@@ -7,6 +7,7 @@ pub mod getback;
 pub mod index;
 pub mod meta;
 pub mod net;
+pub mod peek;
 pub mod phone;
 pub mod platform;
 pub mod scan;

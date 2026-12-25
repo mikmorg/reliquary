@@ -79,7 +79,7 @@ struct Pc {
 }
 
 fn quick() -> Tuning {
-    Tuning { settle: 1, checkin: 1, rescan: 3600, recheck: 3600, research: 1 << 40, offline_quiet: 0, notice_gap: 0, retry: Duration::from_millis(300), mind_power: false }
+    Tuning { settle: 1, checkin: 1, rescan: 3600, recheck: 3600, research: 1 << 40, offline_quiet: 0, notice_gap: 0, retry: Duration::from_millis(300), mind_power: false, ..Default::default() }
 }
 
 impl Pc {
@@ -795,4 +795,107 @@ fn a_very_large_library_stays_quick() {
     quick("hold", json!({"id": id, "sel": {"sub": "2010"}}), 1000);
     assert_eq!(quick("report", json!({"id": id}), 500)["held"], 3_000);
     quick("undo", json!({}), 1000);
+}
+
+#[test]
+fn papers_can_be_read_found_and_held_by_name() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for f in ["letter.docx", "letter.pdf", "people.xlsx"] {
+        let b = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples").join(f)).unwrap();
+        pc.write(&format!("Documents/Family/Letters/{f}"), &b);
+    }
+    for n in [1, 2, 10] {
+        pc.write(&format!("Documents/Family/Bills/Bill {n}.txt"), format!("bill {n}").as_bytes());
+    }
+    pc.write("Documents/Family/Bills/Old/Tax letter.txt", b"to the tax office");
+    pc.write("Documents/Smith.ftm", b"a family tree");
+    let id = pc.add("Documents", "personal");
+    // listed under the folders they are in, in the order a person would expect
+    let g = pc.ok("group", json!({"id": id, "sel": {"sub": "Family"}}));
+    let names = |g: &Value| g["items"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(names(&g)[..4], ["Bill 1.txt", "Bill 2.txt", "Bill 10.txt", "Tax letter.txt"]);
+    let dirs: Vec<_> = g["dirs"].as_array().unwrap().iter().map(|d| (d["title"].as_str().unwrap(), d["n"].as_u64().unwrap())).collect();
+    assert_eq!(dirs, [("Bills", 3), ("Bills › Old", 1), ("Letters", 3)]);
+    // a heading's tick holds back what is under it and nothing below that
+    pc.ok("hold", json!({"id": id, "sel": g["dirs"][0]["sel"]}));
+    assert_eq!(pc.numbers(&id), [0, 5, 3, 0]);
+    pc.ok("undo", json!({}));
+    // by name, in names of folders too
+    let sel = json!({"find": "LETTER family"});
+    let g = pc.ok("group", json!({"id": id, "sel": sel}));
+    assert_eq!(g["total"], 4);
+    pc.ok("hold", json!({"id": id, "sel": sel}));
+    assert_eq!(pc.numbers(&id), [0, 4, 4, 0]);
+    pc.ok("put_back", json!({"id": id, "sel": sel}));
+    // the inside of one
+    let at = |n: &str| g["items"].as_array().unwrap().iter().find(|x| x["name"] == n).unwrap().clone();
+    let v = pc.ok("peek", json!({"file": at("letter.docx")["id"]}));
+    assert!(v["text"].as_str().unwrap().starts_with("Letter to Grandma"), "{v}");
+    assert_eq!(pc.ok("peek", json!({"file": at("people.xlsx")["id"]}))["form"], "table");
+    let e = pc.e.as_ref().unwrap();
+    assert!(e.thumb("f", at("letter.pdf")["id"].as_i64().unwrap(), 400).is_some());
+    assert_eq!(pc.ok("group", json!({"id": id, "sel": {"find": "smith"}}))["items"][0]["about"], "A family tree, from a genealogy program.");
+    pc.agree(&id);
+    pc.mine_is(8);
+    // and once it is only at home
+    fs::remove_dir_all(pc.root.join("Documents/Family")).unwrap();
+    let find = |q: &str| pc.ok("back_search", json!({"q": q}))["items"][0]["id"].clone();
+    assert!(pc.ok("peek", json!({"sid": find("letter.docx")}))["text"].as_str().unwrap().contains("Dear Grandma"));
+    assert!(e.thumb("o", find("letter.pdf").as_i64().unwrap(), 400).is_some());
+}
+
+/// A mailbox changes every day. Each version is kept whole, so a large one
+/// goes at most once in a while, and says so; a letter goes every time.
+#[test]
+fn what_keeps_changing_goes_now_and_then() {
+    let h = Home::new();
+    let mut pc = h.pc("Maria");
+    pc.on_with(Tuning { large: 1000, often: 6, ..quick() });
+    pc.ok("join", json!({"link": h.invite("Maria", false)}));
+    pc.write("Documents/mail.pst", &[1; 2000]);
+    pc.write("Documents/letter.txt", b"first");
+    let id = pc.add("Documents", "personal");
+    pc.agree(&id);
+    pc.mine_is(2);
+    pc.write("Documents/mail.pst", &[2; 2100]);
+    pc.write("Documents/letter.txt", b"second");
+    pc.write("Documents/another large one.dat", &[3; 3000]);
+    pc.folder(&id, "the changes", |f| f["pending"] == 2);
+    let r = pc.report(&id);
+    assert_eq!((&r["add"], &r["changed"], &r["often"], &r["checking"]), (&json!(2), &json!(1), &json!(["mail.pst"]), &json!(0)));
+    let x = pc.ok("inside", json!({"id": id, "sub": "."}));
+    assert_eq!((x["look"][0]["sel"]["special"].as_str(), x["look"][0]["n"].as_u64()), (Some("changed"), Some(1)));
+    // later its turn comes
+    std::thread::sleep(Duration::from_secs(6));
+    pc.ok("set_switch", json!({"id": id, "switch": "small", "on": true}));
+    pc.folder(&id, "the mailbox's turn", |f| f["pending"] == 3);
+    pc.agree(&id);
+    assert_eq!(pc.numbers(&id), [3, 0, 0, 0]);
+}
+
+#[test]
+fn the_search_looks_beyond_the_usual_folders() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for n in 0..4 {
+        pc.write(&format!("Documents/Letter {n}.docx"), format!("{n}").as_bytes());
+        pc.write(&format!("Genealogy/Tree {n}.ged"), format!("tree {n}").as_bytes());
+        pc.write(&format!("Downloads/Leaflet {n}.pdf"), format!("leaflet {n}").as_bytes());
+    }
+    pc.write("Genealogy/old backup.zip", b"zip");
+    // programs: pages of help, and someone's code
+    for n in 0..30 {
+        pc.write(&format!("Some Game/help/{n}.html"), b"help");
+        pc.write(&format!("code/docs/{n}.pdf"), b"manual");
+    }
+    fs::create_dir_all(pc.root.join("code/.git")).unwrap();
+    for n in 0..6 {
+        pc.write(&format!("Some Game/manual {n}.pdf"), b"manual");
+    }
+    pc.ok("find", json!({}));
+    pc.wait("the search", |s| s["finding"].is_null() && s["found"].as_u64() > Some(0));
+    let f = pc.ok("findings", json!({}));
+    let got: Vec<_> = f.as_array().unwrap().iter().map(|x| (x["name"].as_str().unwrap(), x["what"].as_str().unwrap(), x["level"].as_str().unwrap())).collect();
+    assert_eq!(got, [("Documents", "4 documents", "personal"), ("Genealogy", "5 documents and other files", "personal")]);
 }

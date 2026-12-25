@@ -38,13 +38,19 @@ pub struct Tuning {
     pub offline_quiet: i64,
     /// At most one notice per this long, and only in the daytime.
     pub notice_gap: i64,
+    /// A file another program has open is tried again after this long.
+    pub busy: i64,
+    /// A file this large is sent again at most this often when it keeps
+    /// changing, such as a mailbox: every version is kept, whole.
+    pub large: i64,
+    pub often: i64,
     pub retry: Duration,
     pub mind_power: bool,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, offline_quiet: DAY, notice_gap: DAY, retry: Duration::from_secs(30), mind_power: true }
+        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, offline_quiet: DAY, notice_gap: DAY, busy: 900, large: 50_000_000, often: 7 * DAY, retry: Duration::from_secs(30), mind_power: true }
     }
 }
 
@@ -307,6 +313,9 @@ impl Engine {
     /// The one door for the window: a word and its details in, an answer out.
     /// Errors are sentences meant for the person.
     pub fn call(&self, what: &str, a: Value) -> Result<Value, String> {
+        if what == "peek" {
+            return Ok(self.peek(&a));
+        }
         call(&self.inner, what, a).map_err(|e| {
             let s = format!("{e}");
             if e.downcast_ref::<rusqlite::Error>().is_some() || e.downcast_ref::<serde_json::Error>().is_some() {
@@ -317,40 +326,49 @@ impl Engine {
         })
     }
 
-    /// A small preview: `f` for a file here, `o` for one in the archive.
+    /// Where the content of an item can be read: `f` for a file here, `o` for
+    /// one in the archive, which may have to be fetched first.
+    fn source(&self, kind: &str, id: i64) -> Option<Source> {
+        let c = self.inner.db.lock().unwrap();
+        if kind == "f" {
+            return c.query_row("SELECT f.hash,d.path,f.rel,f.size FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=?1", [id], |r| {
+                let rel: String = r.get(2)?;
+                Ok(r.get::<_, Option<String>>(0)?.map(|hash| (hash, PathBuf::from(r.get::<_, String>(1).unwrap_or_default()).join(&rel), rel, r.get::<_, i64>(3).unwrap_or(0))))
+            }).ok()?.map(|(hash, p, name, size)| Source { hash, here: Some(p), name, size });
+        }
+        let o = getback::own(&c, id).ok()?;
+        let here: Option<(String, String)> = c
+            .query_row("SELECT d.path,f.rel FROM files f JOIN folders d ON d.id=f.folder WHERE f.hash=?1 AND f.gone IS NULL LIMIT 1", [&o.hash], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional().ok()?;
+        Some(Source { hash: o.hash, here: here.map(|(a, b)| PathBuf::from(a).join(b)), name: o.path, size: o.size as i64 })
+    }
+
+    /// A small preview, as a picture.
     pub fn thumb(&self, kind: &str, id: i64, side: u32) -> Option<Vec<u8>> {
-        let e = &self.inner;
-        let (hash, path, name, size) = {
-            let c = e.db.lock().unwrap();
-            if kind == "f" {
-                c.query_row("SELECT f.hash,d.path,f.rel,f.size FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=?1", [id], |r| {
-                    Ok((r.get::<_, Option<String>>(0)?, Some(PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?)), r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
-                }).ok()?
-            } else {
-                let o = getback::own(&c, id).ok()?;
-                let here: Option<(String, String)> = c
-                    .query_row("SELECT d.path,f.rel FROM files f JOIN folders d ON d.id=f.folder WHERE f.hash=?1 AND f.gone IS NULL LIMIT 1", [&o.hash], |r| Ok((r.get(0)?, r.get(1)?)))
-                    .optional().ok()?;
-                (Some(o.hash), here.map(|(a, b)| PathBuf::from(a).join(b)), o.path, o.size as i64)
-            }
-        };
-        let hash = hash?;
-        let cache = e.dir.join("previews");
-        thumbs::cached(&cache, &hash[..32], side.clamp(64, 1600), || {
-            if let Some(p) = path.filter(|p| p.exists()) {
-                return Ok(p);
-            }
-            // only at home now: fetch it if it is an ordinary photo
-            if reliquary_common::kinds::Kind::of(&name) != reliquary_common::kinds::Kind::Picture || size > 30_000_000 {
+        let s = self.source(kind, id)?;
+        thumbs::cached(&self.inner.dir.join("previews"), &s.hash[..32], side.clamp(64, 1600), || {
+            use reliquary_common::kinds::{Kind, ext};
+            if Kind::of(&s.name) != Kind::Picture && ext(&s.name) != "pdf" && !s.is_here() {
                 bail!("no preview");
             }
-            let net = e.net().ok_or_else(|| anyhow!("offline"))?;
-            let tmp = cache.join(format!("{}.{}", &hash[..32], reliquary_common::kinds::ext(&name)));
-            let mut r = net.content(&hash, 0)?;
-            std::io::copy(&mut r, &mut std::fs::File::create(&tmp)?)?;
-            Ok(tmp)
+            s.get(&self.inner)
         })
         .ok()
+    }
+
+    /// The beginning of a letter, a table or a list of contents. Not under the
+    /// database lock, as it may have to come from the archive.
+    fn peek(&self, a: &Value) -> Value {
+        let (kind, id) = match a["file"].as_i64() {
+            Some(f) => ("f", f),
+            None => ("o", a["sid"].as_i64().unwrap_or(0)),
+        };
+        let none = json!({"form": "none"});
+        let Some(s) = self.source(kind, id) else { return none };
+        match s.get(&self.inner) {
+            Ok(p) => crate::peek::at(&p, &s.name),
+            Err(_) => none,
+        }
     }
 
     /// Something to tell the person, if now is a good moment. At most one a
@@ -370,6 +388,36 @@ impl Engine {
     }
     pub fn server(&self) -> Option<String> {
         self.inner.live.lock().unwrap().net.as_ref().map(|n| n.id.url.clone())
+    }
+}
+
+struct Source {
+    hash: String,
+    here: Option<PathBuf>,
+    name: String,
+    size: i64,
+}
+impl Source {
+    fn is_here(&self) -> bool {
+        self.here.as_ref().is_some_and(|p| p.exists())
+    }
+    fn get(&self, e: &Inner) -> Result<PathBuf> {
+        if let Some(p) = self.here.as_ref().filter(|p| p.exists()) {
+            return Ok(p.clone());
+        }
+        if self.size > 30_000_000 {
+            bail!("too large to fetch for a look");
+        }
+        let cache = e.dir.join("previews");
+        std::fs::create_dir_all(&cache)?;
+        let to = cache.join(format!("{}.{}", &self.hash[..32], reliquary_common::kinds::ext(&self.name)));
+        if !to.exists() {
+            let net = e.net().ok_or_else(|| anyhow!("offline"))?;
+            let tmp = cache.join(format!("{}.part", uuid::Uuid::new_v4()));
+            std::io::copy(&mut net.content(&self.hash, 0)?, &mut std::fs::File::create(&tmp)?)?;
+            std::fs::rename(&tmp, &to)?;
+        }
+        Ok(to)
     }
 }
 
@@ -817,11 +865,12 @@ fn on_thread(e: &Arc<Inner>, f: impl FnOnce(&Inner, &mut Connection) -> Result<(
 
 /// Files of a folder as the review shows them.
 fn entries(c: &Connection, id: &str) -> Result<Vec<Entry>> {
-    Ok(c.prepare_cached("SELECT id,rel,size,CASE WHEN taken>0 THEN taken ELSE mtime END,saved,state,held FROM files WHERE folder=?1 AND gone IS NULL AND state>=5")?
+    Ok(c.prepare_cached("SELECT id,rel,size,CASE WHEN taken>0 THEN taken ELSE mtime END,saved,state,held,
+             state=5 AND EXISTS(SELECT 1 FROM own o WHERE o.folder=files.folder AND o.path=files.rel) FROM files WHERE folder=?1 AND gone IS NULL AND state>=5")?
         .query_map([id], |r| {
             let (st, held): (i64, i64) = (r.get(5)?, r.get(6)?);
             let tick = if st == 8 { Tick::Safe } else if held > 0 { Tick::Held } else if st == 6 { Tick::Safe } else { Tick::Go };
-            Ok(Entry { id: r.get(0)?, rel: r.get(1)?, size: r.get::<_, i64>(2)? as u64, when: r.get(3)?, saved: r.get(4)?, tick, missing: false })
+            Ok(Entry { id: r.get(0)?, rel: r.get(1)?, size: r.get::<_, i64>(2)? as u64, when: r.get(3)?, saved: r.get(4)?, tick, missing: false, changed: r.get(7)? })
         })?
         .collect::<Result<_, _>>()?)
 }
@@ -829,7 +878,7 @@ fn entries(c: &Connection, id: &str) -> Result<Vec<Entry>> {
 /// The folder a selection stands for, when it is one: held back as a folder,
 /// it also covers what appears in it later.
 fn sel_dir(s: &Sel) -> Option<String> {
-    if s.special.is_some() || s.day.is_some() || s.held {
+    if s.special.is_some() || s.day.is_some() || s.held || s.dir.is_some() || s.find.is_some() {
         return None;
     }
     let sub = s.sub.as_deref().filter(|x| *x != ".")?;
@@ -1249,6 +1298,10 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
         .prepare("SELECT reason FROM files WHERE folder=?1 AND state=0 AND gone IS NULL GROUP BY reason ORDER BY COUNT(*) DESC")?
         .query_map([id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    let often: Vec<String> = c
+        .prepare("SELECT name FROM files WHERE folder=?1 AND state=3 AND reason=?2 AND gone IS NULL ORDER BY rel")?
+        .query_map(params![id, crate::scan::OFTEN], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
     let unread: Vec<Value> = c
         .prepare("SELECT rel,reason FROM files WHERE folder=?1 AND state=1 AND gone IS NULL ORDER BY rel LIMIT 20")?
         .query_map([id], |r| Ok(json!({"name": r.get::<_, String>(0)?, "why": r.get::<_, Option<String>>(1)?})))?
@@ -1260,7 +1313,8 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
     Ok(json!({
         "id": f.id, "name": f.name, "level": f.level, "phase": f.phase, "auto": f.auto, "already": n.already, "by": by, "add": n.add - n.queued, "queued": n.queued,
         "add_bytes": n.add_bytes, "secs": secs.unwrap_or(n.add_bytes / 1_250_000), "measured": secs.is_some(), "held": n.held, "skipped": n.skipped,
-        "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking, "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
+        "changed": es.iter().filter(|x| x.changed && x.tick == Tick::Go).count(), "often": often,
+        "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking.saturating_sub(often.len() as u64), "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
     }))
 }
 

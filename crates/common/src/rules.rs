@@ -25,7 +25,7 @@ pub const DEFAULT_RULES: &str = "\
 
 # Examples:
 # *.iso                # Copies of discs
-# node_modules/        # Program parts
+# *.ost                # Outlook's copies of mail kept by the provider
 ";
 
 const BUILT_IN: &[(&str, &str)] = &[
@@ -39,7 +39,12 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("lost+found/", SYSTEM),
     ("*.lrdata/", SYSTEM),
     ("*.photoslibrary/resources/", SYSTEM),
+    ("node_modules/", PARTS),
+    ("bower_components/", PARTS),
+    ("__pycache__/", PARTS),
+    ("site-packages/", PARTS),
     ("~$*", TEMP),
+    ("*.laccdb", TEMP),
     ("*.tmp", TEMP),
     ("*.temp", TEMP),
     ("*.part", TEMP),
@@ -52,6 +57,7 @@ const BUILT_IN: &[(&str, &str)] = &[
 ];
 
 pub const SYSTEM: &str = "Hidden and system files";
+pub const PARTS: &str = "Parts of programs that can be downloaded again";
 pub const TEMP: &str = "Temporary and unfinished files";
 pub const PROGRAMS: &str = "Programs and installers";
 pub const EMPTY: &str = "Empty files";

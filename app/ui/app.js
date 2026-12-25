@@ -52,7 +52,7 @@ const img = (kind, id, side) => `<img alt="" loading="lazy" src="${esc(engine.th
 
 // ------------------------------------------------------------ state
 
-const S = { screen: 'loading', st: null, a: {}, more: null, sure: null, q: '', picks: [], err: null };
+const S = { nav: 0, screen: 'loading', st: null, a: {}, more: null, sure: null, q: '', picks: [], err: null };
 let word = null;
 let wordTimer = 0;
 function say(text, undo) {
@@ -72,12 +72,25 @@ const folder = (id) => S.st.folders.find((f) => f.id === id);
 /** Go to a screen, fetching what it shows first. */
 async function go(screen, a = {}, keepScroll) {
   const load = LOAD[screen];
+  const mine = ++S.nav;
   const data = load ? await load(a) : null;
+  if (mine !== S.nav) return; // the person has gone somewhere else meanwhile
   Object.assign(S, { screen, a, d: data, more: null, sure: null });
   render();
   if (!keepScroll) window.scrollTo(0, 0);
 }
 const again = () => go(S.screen, S.a, true);
+
+/** What is inside a letter, a table or a zip file, once it is there. It may
+ *  have to come from the archive, so the screen does not wait for it. */
+async function peek(d, x, ask) {
+  if (!x || d.p !== undefined) return;
+  d.p = null;
+  const key = JSON.stringify(ask);
+  d.p = S.peeked?.key === key ? S.peeked.p : await engine.call('peek', ask).catch(() => ({ form: 'none' }));
+  S.peeked = d.p.form === 'none' ? null : { key, p: d.p };
+  if (S.d === d) render();
+}
 
 const LOAD = {
   findings: async () => {
@@ -92,14 +105,22 @@ const LOAD = {
   group: (a) => engine.call('group', { upto: 24, ...a }),
   look: async (a) => {
     const g = await engine.call('group', { ...a, upto: a.at + 2 });
-    return { g, x: g.items[a.at] };
+    const x = g.items[a.at];
+    const d = { g, x };
+    if (x?.text) setTimeout(() => peek(d, x, { file: x.id }));
+    return d;
   },
   back: () => engine.call('back_home'),
   bmissing: () => engine.call('back_missing'),
   bfolder: (a) => engine.call('back_folder', { id: a.id }),
   binside: (a) => engine.call('back_inside', a),
   bgroup: (a) => engine.call('back_group', { upto: 24, ...a }),
-  bitem: (a) => engine.call('back_item', { sid: a.sid }),
+  bitem: async (a) => {
+    const x = await engine.call('back_item', { sid: a.sid });
+    const d = { x };
+    if (x.text) setTimeout(() => peek(d, x, { sid: x.id }));
+    return d;
+  },
   bwhere: () => (S.picks.length ? engine.call('back_plan', { picks: S.picks }) : null),
   newpc: () => engine.call('new_computer'),
 };
@@ -113,6 +134,29 @@ function card(c, id, title = c.title) {
   const strip = c.samples.length ? `<div class="strip" aria-hidden="true">${c.samples.map((s) => img('f', s, 128)).join('')}</div>` : '';
   return `<div class="card"><label class="txt">${tick('tick', { id, sel: c.sel }, c)}<span><b>${esc(title)}</b><span class="soft small"> · ${items(c.n)} · ${esc(c.kinds)}${c.held ? ` · ${num(c.held)} held back` : ''}${c.locked ? ' · all safe at home' : ''}</span></span></label>${strip}${button('mini', 'Open', 'go', ['group', { id, sel: c.sel, title }])}</div>`;
 }
+
+/** One item, large enough to decide about: a picture, the beginning of a letter
+ *  or table, a list of contents, or at least what kind of thing it is. */
+function viewer(kind, d) {
+  const { x, p } = d;
+  const over = x.tick === 'held' ? '<em>Held back</em>' : '';
+  const none = `<b>${esc(x.name)}</b><br>No preview for this kind of file.`;
+  const what = x.about ? `<p>${esc(x.about)}</p>` : '';
+  if (p === null || (x.text && p === undefined)) return `<div class="view"><div class="none">Opening…</div>${over}</div>`;
+  if (p?.locked) return `<div class="view"><div class="none"><b>${esc(x.name)}</b><br>This can only be opened with its own password, so its inside can't be shown. The archive keeps the file, not the password: make sure someone knows it.</div>${over}</div>`;
+  if (!p) return `<div class="view${x.badge === 'PDF' ? ' page' : ''}"${x.badge === 'PDF' ? ` tabindex="0" role="region" aria-label="The first page of ${esc(x.name)}"` : ''}>${img(kind, x.id, 1200)}<div class="none" hidden>${none}</div>${over}</div>${what}`;
+  const more = p.more ? '<p class="soft small">This is only the beginning.</p>' : '';
+  const body = {
+    text: () => `<pre>${esc(p.text)}</pre>${more}`,
+    table: () => `<table>${p.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>${more}`,
+    list: () => `<p><b>${p.of == null ? 'What is inside, the first part' : `${items(p.of)} inside`}</b></p><ul>${p.files.map((f) => `<li><span>${esc(f.name)}</span><span class="soft small">${size(f.size)}</span></li>`).join('')}</ul>${p.of > p.files.length ? `<p class="soft small">And ${num(p.of - p.files.length)} more.</p>` : ''}`,
+    mail: () => `<p><b>${esc(p.subject || '(no subject)')}</b><br><span class="soft small">${esc([p.from && `From ${p.from}`, p.to && `to ${p.to}`, p.date].filter(Boolean).join(' · '))}</span></p><pre>${esc(p.text)}</pre>${more}${p.attached.length ? `<p class="soft small">Attached: ${esc(p.attached.join(', '))}</p>` : ''}`,
+  }[p.form];
+  return body ? `<div class="view paper" tabindex="0" role="region" aria-label="The beginning of ${esc(x.name)}">${body()}${over}</div>` : `<div class="view"><div class="none">${none}</div>${over}</div>${what}`;
+}
+
+const finder = (id, sub, q = '') =>
+  `<form class="find" ${act('findin', { id, sub })}><input class="search" name="q" type="search" autocomplete="off" aria-label="Find by name" placeholder="Find by name: tax, letters, 2019" value="${esc(q)}">${'<button class="mini">Find</button>'}</form>`;
 
 const VIEWS = [['folder', 'By folder'], ['date', 'By date'], ['kind', 'By kind of file']];
 const views = (screen, a, now) =>
@@ -208,10 +252,10 @@ const SCREENS = {
     let h = `${back('Not now', 'go', ['home'])}<h2>${esc(r.name)}: here is what would happen</h2>
       <div class="note"><span>${seen(r.level)} ${first ? 'Nothing has been sent yet.' : 'Nothing more is sent until you say so.'}</span></div><div class="rep">
       <section><div class="num">${num(r.already)}</div><h3>Already safe at home</h3><p class="d">${r.already ? `These are in the archive already${r.by ? ` (some were added by ${esc(r.by)})` : ''}. They will not be sent again.` : 'Nothing yet.'}</p></section>
-      <section class="add"><div class="num">${num(r.add)}</div><h3>Will be added</h3><p class="d">${r.add ? `${size(r.add_bytes)} · ${howLong(r)}, in the background.` : 'Nothing is waiting to be sent.'}${r.queued ? ` ${items(r.queued)} on the way now.` : ''}</p>`;
+      <section class="add"><div class="num">${num(r.add)}</div><h3>Will be added</h3><p class="d">${r.add ? `${size(r.add_bytes)} · ${howLong(r)}, in the background.${r.changed ? ` ${r.changed === r.add ? (r.add === 1 ? 'This is a newer version of a file that is' : 'These are newer versions of files that are') : `${num(r.changed)} of them ${r.changed === 1 ? 'is a newer version of a file that is' : 'are newer versions of files that are'}`} at home already. The earlier ${r.changed === 1 ? 'version is' : 'versions are'} kept too.` : ''}` : 'Nothing is waiting to be sent.'}${r.queued ? ` ${items(r.queued)} on the way now.` : ''}</p>`;
     if (r.add)
       h += S.a.open
-        ? `<ul>${r.subs.map((c) => `<li><label>${tick('tick', { id, sel: c.sel }, c)}<span>${esc(c.title)}</span></label><span class="c">${num(c.free - c.held)}</span>${button('mini', 'Look inside', 'go', ['inside', { id, sub: c.sel.sub }])}</li>`).join('')}</ul><p class="d">Untick a folder, or look inside, to hold things back.</p>`
+        ? `${finder(id)}<ul>${r.subs.map((c) => `<li><label>${tick('tick', { id, sel: c.sel }, c)}<span>${esc(c.title)}</span></label><span class="c">${num(c.free - c.held)}</span>${button('mini', 'Look inside', 'go', ['inside', { id, sub: c.sel.sub }])}</li>`).join('')}</ul><p class="d">Untick a folder, or look inside, to hold things back.</p>`
         : `<p class="d">${button('link', 'Show the folders inside', 'go', ['report', { id, open: 1 }])}</p>`;
     h += `</section><section class="held"><div class="num">${num(r.held)}</div><h3>Held back by you</h3>`;
     if (!r.held) h += '<p class="d">Nothing. If there is something you would rather not send, untick it above. It stays on your computer and you can put it back at any time.</p>';
@@ -226,6 +270,7 @@ const SCREENS = {
     if (r.unreadable) h += `<section><div class="num">${num(r.unreadable)}</div><h3>Could not be read</h3><ul>${r.unread_list.map((u) => `<li><span class="nm">${esc(u.name)}: ${esc(u.why || '')}</span></li>`).join('')}</ul><p class="d">The app tries these again by itself.</p></section>`;
     if (r.cloud) h += `<section><div class="num">${num(r.cloud)}</div><h3>Not on this computer yet</h3><p class="d">Still in iCloud or OneDrive. To keep them safe too, right-click the folder in File Explorer and choose "Always keep on this device".</p></section>`;
     if (r.checking) h += `<section><div class="num">${num(r.checking)}</div><h3>Still being looked at</h3><p class="d">New or changing files. They will be in the next report.</p></section>`;
+    if (r.often.length) h += `<section><div class="num">${num(r.often.length)}</div><h3>Changing all the time</h3><ul>${r.often.slice(0, 5).map((n) => `<li><span class="nm">${esc(n)}</span></li>`).join('')}</ul><p class="d">${r.often.length === 1 ? 'This file is large and keeps' : 'These files are large and keep'} changing. An earlier version is safe at home, and a newer one is looked at about once a week.</p></section>`;
     return `${h}</div><p class="soft small">New files that appear in this folder later will ${r.auto ? 'be added by themselves.' : 'wait for your OK.'}</p>
       ${r.add ? button('big', `Add ${items(r.add)}`, 'accept', { id, as_of: r.as_of, n: r.add }) : first ? button('big', 'Keep watching this folder', 'accept', { id, as_of: r.as_of, n: 0 }) : button('big', 'Done', 'go', ['home'])}`;
   },
@@ -241,7 +286,7 @@ const SCREENS = {
     const x = S.d;
     const { id, sub } = S.a;
     const name = sub === '.' ? x.name : sub;
-    return `${back('Back to the report', 'go', ['report', { id, open: 1 }])}<h2>${esc(name)}</h2><p class="soft">${items(x.n)}. You do not have to look through them. Untick anything you would rather not send.</p>
+    return `${back('Back to the report', 'go', ['report', { id, open: 1 }])}<h2>${esc(name)}</h2><p class="soft">${items(x.n)}. You do not have to look through them. Untick anything you would rather not send.</p>${finder(id, sub)}
       ${x.look.length ? `<h3 class="sec">Worth a look</h3>${x.look.map((c) => card(c, id)).join('')}` : ''}<h3 class="sec">Everything, arranged</h3>${views('inside', { id, sub }, x.view)}
       ${x.groups.map((c) => card(c, id)).join('')}<p class="soft small">${num(x.held)} held back in this folder · ${num(x.go)} will be added</p><div class="grow"></div>${button('big', 'Back to the report', 'go', ['report', { id, open: 1 }])}`;
   },
@@ -249,13 +294,15 @@ const SCREENS = {
   group: () => {
     const g = S.d;
     const a = S.a;
-    const up = a.sel.held && !a.sel.key && !a.sel.special ? ['report', { id: a.id, open: 1 }] : ['inside', { id: a.id, sub: a.sel.sub, view: a.sel.view }];
+    const up = !a.sel.sub || (a.sel.held && !a.sel.key && !a.sel.special) ? ['report', { id: a.id, open: 1 }] : ['inside', { id: a.id, sub: a.sel.sub, view: a.sel.view }];
     const n = g.items.length;
     const line = (c, t) => `<label class="line">${tick('tick', { id: a.id, sel: c.sel }, c)}<b>${esc(t)}</b><span class="soft small">· ${items(c.n)}</span></label>`;
     let h = `${back('Back', 'go', up)}<h2>${esc(a.title || g.title)}</h2>`;
-    if (!g.total) return `${h}<p class="soft">Nothing is here any more.</p>`;
+    if (a.sel.find) h += finder(a.id, a.sel.sub, a.sel.find);
+    if (!g.total) return `${h}<p class="soft">${a.sel.find ? 'No name here matches that. Try part of a word.' : 'Nothing is here any more.'}</p>`;
     h += `<p class="soft">Showing ${num(n)} of ${num(g.total)}. A tick means it will be added. Click ${g.grid ? 'a picture' : 'a name'} to look at it.</p>${line(g.all, 'Everything here')}`;
     const t = (x) => tick('tickfile', { id: a.id, file: x.id }, { held: x.tick === 'held' ? 1 : 0, free: 1, locked: x.tick === 'safe' }).replace('<input', `<input aria-label="${esc(x.name)}, add this one"`);
+    const row = (x, i) => `<div class="frow${x.tick === 'held' ? ' off' : ''}"><label class="tk">${t(x)}</label><span class="kb">${esc(x.badge)}</span><span class="fn">${button('link', esc(x.name), 'go', ['look', { ...a, at: i }])}<span class="soft small">${esc([x.dir && !g.dirs.length ? x.dir.split('/').slice(a.sel.sub ? 1 : 0).join(' › ') : '', x.day, size(x.size), x.tick === 'held' ? 'Held back' : x.tick === 'safe' ? 'Safe at home' : x.changed ? 'Newer version' : ''].filter(Boolean).join(' · '))}</span></span></div>`;
     if (g.grid) {
       let last = null;
       g.items.forEach((x, i) => {
@@ -266,10 +313,16 @@ const SCREENS = {
         h += `<div class="tile${x.tick === 'held' ? ' off' : ''}">${img('f', x.id, 320)}<button class="pic" ${act('go', ['look', { ...a, at: i }])} aria-label="Look at ${esc(x.name)}"></button><label>${t(x)}</label><span>${x.tick === 'held' ? 'Held back' : x.tick === 'safe' ? 'Safe at home' : `${x.video ? '▶ ' : ''}${esc(x.name)}`}</span></div>`;
       });
       h += '</div>';
-    } else
+    } else {
+      let last = null;
       h += g.items
-        .map((x, i) => `<div class="frow${x.tick === 'held' ? ' off' : ''}"><label class="tk">${t(x)}</label><span class="kb">${esc(x.badge)}</span><span class="fn">${button('link', esc(x.name), 'go', ['look', { ...a, at: i }])}<span class="soft small">${esc([x.dir.split('/').slice(1).join(' › '), x.day, size(x.size), x.tick === 'held' ? 'Held back' : x.tick === 'safe' ? 'Safe at home' : ''].filter(Boolean).join(' · '))}</span></span></div>`)
+        .map((x, i) => {
+          const d = x.dir !== last && g.dirs.find((d) => d.dir === x.dir);
+          last = x.dir;
+          return `${d ? line(d, d.title) : ''}${row(x, i)}`;
+        })
         .join('');
+    }
     if (n < g.total) h += button('plain mid', `Show ${num(Math.min(24, g.total - n))} more`, 'swap', ['group', { ...a, upto: n + 24 }]);
     return `${h}<p class="soft small">${num(g.all.held)} held back here</p>`;
   },
@@ -280,7 +333,7 @@ const SCREENS = {
     if (!x) return `${back('Back', 'go', ['group', { ...a, at: undefined }])}<p class="soft">It is no longer there.</p>`;
     const to = (at) => ['look', { ...a, at }];
     return `${back(a.title || 'Back', 'go', ['group', { ...a, at: undefined, upto: Math.max(24, a.at + 1) }])}
-      <div class="view">${img('f', x.id, 1200)}<div class="none" hidden><b>${esc(x.name)}</b><br>No preview for this kind of file.</div>${x.tick === 'held' ? '<em>Held back</em>' : ''}</div>
+      ${viewer('f', S.d)}
       <p class="soft small">${esc([x.name, x.dir.replaceAll('/', ' › '), x.day, size(x.size), `${num(a.at + 1)} of ${num(g.total)}`].filter(Boolean).join(' · '))}</p>
       <div class="row">${button('plain mid', '‹ Previous', 'swap', to(a.at - 1), a.at ? '' : 'disabled')}${button('plain mid', 'Next ›', 'swap', to(a.at + 1), a.at + 1 < g.total ? '' : 'disabled')}</div>
       ${x.tick === 'safe' ? '<div class="note"><span>This one is already safe at home.</span></div>' : button('big', x.tick === 'held' ? 'Put this one back' : 'Hold this one back', 'lookhold', { id: a.id, file: x.id, held: x.tick === 'held' })}
@@ -345,8 +398,8 @@ const SCREENS = {
   },
 
   bitem: () => {
-    const x = S.d;
-    let h = `${back('Back', 'go', S.a.back || ['back'])}${cannot()}<div class="view">${img('o', x.id, 1200)}<div class="none" hidden><b>${esc(x.name)}</b><br>No preview for this kind of file.</div></div>
+    const { x } = S.d;
+    let h = `${back('Back', 'go', S.a.back || ['back'])}${cannot()}${viewer('o', S.d)}
       <p><b>${esc(x.name)}</b><br><span class="soft small">${esc([x.where, x.day, size(x.size), x.missing ? 'not on this computer' : 'still on this computer'].join(' · '))}</span></p>`;
     if (S.sure) return `${h}<div class="note"><span><b>Ask for this to be removed from the archive?</b><br>${org()} will be asked. The file on this computer is not touched. If someone else added the same file, theirs stays.</span></div>
       <div class="row">${button('plain mid', 'Keep it', 'unsure')}${button('plain mid', 'Ask to remove', 'remove', x.id)}</div>`;
@@ -515,6 +568,11 @@ const DO = {
     await refresh();
     return n ? go('sending', { id, n, level }) : home();
   },
+  findin({ id, sub }, form) {
+    const find = form.elements.q.value.trim();
+    if (!find) return sub ? go('inside', { id, sub }) : go('report', { id, open: 1 });
+    return go('group', { id, sel: { sub, find }, title: `Names with "${find}"` });
+  },
   async tick({ id, sel }, el) { return held(await engine.call(el.checked ? 'put_back' : 'hold', { id, sel })); },
   async tickfile({ id, file }, el) { return held(await engine.call(el.checked ? 'put_back' : 'hold', { id, file })); },
   async lookhold({ id, file, held: h }) { return held(await engine.call(h ? 'put_back' : 'hold', { id, file })); },
@@ -557,11 +615,13 @@ function render() {
   const f = document.activeElement;
   const key = f && app.contains(f) ? [f.id, f.dataset.do, f.dataset.a].join('|') : null;
   const pos = f?.selectionStart;
+  const typed = f?.closest?.('.find') && f.value;
   app.innerHTML = SCREENS[S.screen]();
   app.querySelectorAll('[data-some]').forEach((e) => { e.indeterminate = true; });
   if (key) {
     const n = [...app.querySelectorAll('button,input')].find((e) => [e.id, e.dataset.do, e.dataset.a].join('|') === key);
     n?.focus({ preventScroll: true });
+    if (typed && n) n.value = typed;
     if (pos != null && n?.type === 'search') n.setSelectionRange(pos, pos);
   }
   if (S.screen === 'back' && S.q) search();
@@ -569,6 +629,9 @@ function render() {
 // previews that cannot be made leave a plain tile
 document.addEventListener('error', (e) => {
   if (e.target.tagName !== 'IMG') return;
+  // a PDF that can't be drawn may be locked with a password
+  const { x } = S.d || {};
+  if (e.target.closest('.view') && x?.badge === 'PDF') return void peek(S.d, x, S.screen === 'look' ? { file: x.id } : { sid: x.id });
   const none = e.target.parentElement.querySelector('.none');
   if (none) none.hidden = false;
   e.target.remove();
