@@ -1,0 +1,317 @@
+<title>Reliquary proposed changes</title>
+<meta name="claude:search" content="A clickable mock-up of proposed usability changes to the Reliquary family archive app. Four walk-throughs: getting in from an invitation, adding photos from a phone, the main screen in several situations, and two people sharing one computer. Each screen has a note on what is new and what the app does today.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+/* Layout: the app's window on the left, drawn with the app's own tokens; notes on what changed on the right. */
+:root {
+  --bg: #FFFFFF; --ink: #16222B; --muted: #51616E; --line: #D3DCE2; --accent: #0B6E69; --accent-ink: #FFFFFF; --accent-soft: #E2F1EF;
+  --warn: #8A4B00; --warn-soft: #FFF1DD; --desk: #EEF2F4; --chrome: #E3E9ED; --blue: #0B5CAD; --blue-ink: #FFFFFF;
+  --text: 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #18232A; --ink: #EAF0F3; --muted: #A3B3BE; --line: #33434E; --accent: #58C9BF; --accent-ink: #06211F; --accent-soft: #14312F;
+  --warn: #F2B766; --warn-soft: #33260F; --desk: #10181D; --chrome: #223039; --blue: #0B5CAD; --blue-ink: #FFFFFF; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #18232A; --ink: #EAF0F3; --muted: #A3B3BE; --line: #33434E; --accent: #58C9BF; --accent-ink: #06211F; --accent-soft: #14312F;
+  --warn: #F2B766; --warn-soft: #33260F; --desk: #10181D; --chrome: #223039; --blue: #0B5CAD; --blue-ink: #FFFFFF; color-scheme: dark }
+* { box-sizing: border-box; }
+body { background: var(--desk); color: var(--ink); font: 16px/1.5 var(--text); }
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 22px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 18px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0; text-wrap: balance; }
+.lede { margin: 0; color: var(--muted); max-width: 68ch; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.tabs button { flex: 1 1 150px; min-height: 52px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--bg); text-align: left; line-height: 1.25; }
+.tabs button small { display: block; color: var(--muted); font-size: 13px; }
+.tabs button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+@media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.stage { min-width: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.step { display: flex; gap: 8px; align-items: center; width: 100%; max-width: 760px; }
+.step span { flex: 1; text-align: center; color: var(--muted); font-size: 14px; }
+.step button { min-height: 44px; padding: 8px 14px; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); }
+.step button:disabled { opacity: .4; cursor: default; }
+.sit { width: 100%; max-width: 760px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 15px; }
+.sit select { min-height: 44px; padding: 6px 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); flex: 1 1 200px; min-width: 0; }
+
+/* the window, the browser and the phone */
+.win { width: 100%; max-width: 760px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 6px 24px rgba(10, 30, 40, .10); }
+.win.phone { max-width: 370px; border: 7px solid var(--ink); border-radius: 30px; }
+.bar { display: flex; align-items: center; gap: 10px; background: var(--chrome); padding: 8px 12px; font-size: 14px; min-height: 40px; }
+.bar b { flex: 1; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .addr { flex: 1; min-width: 0; background: var(--bg); border-radius: 14px; padding: 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar .x { border: 0; background: none; min-width: 36px; min-height: 30px; border-radius: 6px; font-size: 16px; }
+.bar .x:hover { background: var(--line); }
+.scr { padding: 24px 28px 28px; display: flex; flex-direction: column; gap: 16px; min-height: 500px; font-size: 18px; line-height: 1.5; }
+.scr.large { font-size: 21px; }
+.phone .scr { padding: 20px 18px 24px; min-height: 460px; }
+@media (max-width: 520px) { .scr { padding: 20px 16px 24px; } }
+.scr h2 { font-size: 1.45em; line-height: 1.25; margin: 0; text-wrap: balance; overflow-wrap: anywhere; }
+.scr h3 { margin: 0; font-size: 1em; }
+.scr p { margin: 0; }
+.soft { color: var(--muted); } .small { font-size: .89em; } .grow { flex: 1; }
+.big { font-size: 1.1em; font-weight: 700; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 14px; padding: 14px 18px; min-height: 60px; width: 100%; }
+.plain { background: transparent; border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; min-height: 52px; width: 100%; text-align: left; }
+.big small, .plain small { display: block; font-size: .8em; font-weight: 400; opacity: .9; }
+.mini { font-size: .89em; background: transparent; border: 2px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 44px; }
+.link { background: none; border: 0; color: var(--accent); text-decoration: underline; padding: 4px 0; min-height: 40px; text-align: left; }
+.back { background: none; border: 0; color: var(--accent); padding: 4px 0; min-height: 44px; align-self: flex-start; }
+.plain:hover, .mini:hover { background: var(--accent-soft); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; } .row > * { flex: 1 1 150px; }
+.note, .warnbox { border-radius: 12px; padding: 12px 14px; font-size: .92em; }
+.note { background: var(--accent-soft); } .warnbox { background: var(--warn-soft); color: var(--warn); }
+.track { height: 12px; background: var(--line); border-radius: 6px; overflow: hidden; }
+.track i { display: block; height: 100%; background: var(--accent); }
+.check { width: 68px; height: 68px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 36px; display: flex; align-items: center; justify-content: center; align-self: center; }
+.mid { text-align: center; }
+.card { display: flex; gap: 10px 12px; align-items: center; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.card > .txt { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.acts { flex: 1 1 100%; display: flex; gap: 8px; flex-wrap: wrap; }
+.who { display: inline-block; font-size: .78em; border-radius: 6px; padding: 2px 8px; background: var(--accent-soft); }
+.who.me { background: var(--warn-soft); color: var(--warn); }
+.fold { width: 34px; height: 24px; margin-top: 6px; position: relative; background: var(--accent); border-radius: 2px 5px 5px 5px; flex-shrink: 0; opacity: .85; }
+.fold::before { content: ""; position: absolute; top: -6px; left: 0; width: 15px; height: 8px; background: var(--accent); border-radius: 3px 3px 0 0; }
+.state { border-radius: 16px; padding: 18px 20px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 10px; }
+.state.care { background: var(--warn-soft); }
+.state h3 { font-size: 1.4em; line-height: 1.25; text-wrap: balance; }
+.quiet { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.who-h { font-size: .8em; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 6px 0 -6px; }
+.found { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.found.other { border-style: dashed; border-width: 2px; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { flex: 1 1 auto; font-size: .89em; min-height: 44px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 10px; background: transparent; }
+.seg button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 14px; }
+ol.steps > li { counter-increment: s; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; }
+ol.steps > li::before { content: counter(s); width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+ol.steps > li > * { grid-column: 2; }
+.words { font-family: ui-monospace, Consolas, monospace; font-weight: 700; font-size: 1.1em; background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; display: inline-block; overflow-wrap: anywhere; }
+.field { font-size: 1.05em; width: 100%; min-height: 56px; padding: 10px 14px; border: 2px solid var(--line); border-radius: 12px; background: transparent; }
+textarea.field { min-height: 110px; resize: vertical; }
+.bubble { align-self: flex-start; max-width: 100%; background: var(--chrome); border-radius: 18px 18px 18px 4px; padding: 12px 14px; font-size: 16px; overflow-wrap: anywhere; }
+.bubble .link { min-height: 0; padding: 0; }
+/* pictures of what the person will meet */
+.pic { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; line-height: 1.35; max-width: 380px; }
+.pic.dl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--desk); }
+.pic.blue { background: var(--blue); color: var(--blue-ink); border: 0; display: flex; flex-direction: column; gap: 8px; }
+.pic .ring { outline: 3px solid var(--warn); outline-offset: 2px; border-radius: 4px; padding: 2px 8px; font-weight: 700; display: inline-block; }
+.pic.blue .ring { outline-color: #FFD24A; }
+.pic .btnish { border: 1px solid currentColor; border-radius: 3px; padding: 2px 10px; }
+.toggle { display: inline-flex; width: 46px; height: 26px; border-radius: 13px; background: #2FA84F; padding: 3px; justify-content: flex-end; vertical-align: middle; } .toggle i { width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.tray { display: flex; justify-content: flex-end; align-items: center; gap: 12px; background: var(--chrome); border-radius: 8px; padding: 6px 12px; font-size: 14px; }
+.tray .dot { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); }
+details { border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; }
+details summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
+details p { padding: 0 0 12px; }
+label.line { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); flex-shrink: 0; }
+/* the notes beside the window */
+.notes { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; }
+.notes h2 { margin: 0; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.notes ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.notes li { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 8px; }
+.tag { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700; border: 1px solid var(--line); border-radius: 5px; padding: 1px 0; text-align: center; align-self: start; margin-top: 2px; color: var(--muted); }
+.notes p { margin: 0; }
+.notes .today { border-top: 1px solid var(--line); padding-top: 12px; color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <h1>Reliquary: proposed changes</h1>
+  <p class="lede">A mock-up to react to. Nothing here is built. Click inside the window as a relative would, or use Previous and Next. The names, address and numbers are examples. The letters in the notes (A1, C3) refer to the findings in the usability review.</p>
+  <div class="tabs" id="tabs" role="group" aria-label="Walk-through"></div>
+  <div class="cols">
+    <div class="stage">
+      <div class="sit" id="sit" hidden><label for="situation">Show a situation</label>
+        <select id="situation">
+          <option value="safe">An ordinary day</option><option value="waiting">New photos are waiting</option><option value="sending">The first big collection is being sent</option>
+          <option value="offline">The archive can't be reached</option><option value="moved">A watched folder can't be found</option><option value="paused">Paused</option>
+        </select></div>
+      <div id="frame"></div>
+      <div class="step"><button id="prev">‹ Previous</button><span id="where"></span><button id="next">Next ›</button></div>
+    </div>
+    <aside class="notes" id="notes" aria-live="polite"></aside>
+  </div>
+</div>
+
+<script>
+const S = { flow: 'in', at: 0, sit: 'safe', more: null, sure: false, auto: false, large: false, pick: ['family', 'personal'], sent: false };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const b = (cls, text, go, more = '') => `<button class="${cls}" ${go ? `data-go="${go}"` : ''} ${more}>${text}</button>`;
+const act = (cls, text, what, more = '') => `<button class="${cls}" data-act="${what}" ${more}>${text}</button>`;
+const WORDS = 'river apple seven moon';
+
+function folderCard(f, key) {
+  const open = S.more === key;
+  let h = `<div class="card"><span class="fold" aria-hidden="true"></span><div class="txt"><b>${f.name}</b> <span class="who${f.family ? '' : ' me'}">${f.family ? 'For the whole family' : `Only ${f.me || 'me'} and Mike`}</span><div class="soft small">${f.state}</div></div>${act('mini', 'More', 'more:' + key, `aria-expanded="${open}"`)}`;
+  if (open && S.sure) h += `<div class="acts"><div class="note">From now on, new files in ${f.name} would be added to the family archive <b>without asking you first</b>. You get a short summary each week.</div>${act('mini', 'No, keep asking me', 'sure:no')}${act('mini', 'Yes, add without asking', 'sure:yes')}</div>`;
+  else if (open) h += `<div class="acts">${b('mini', 'See the report', 'main/report')}${act('mini', 'What the app skips', '')}${act('mini', f.family ? 'Ask to make it personal again' : 'Share with the whole family', '')}${act('mini', 'Stop watching', '')}
+    <div class="soft small" style="flex:1 1 100%">New items: ${S.auto ? 'added without asking' : 'wait for your OK'}. ${act('link', 'Change', 'sure:ask')}</div></div>`;
+  return h + '</div>';
+}
+const STATE = {
+  safe: () => `<div class="state"><h3>✓ Everything is safe.</h3><p>1,842 items are in the family archive. Last checked today at 10:14.</p></div>`,
+  waiting: () => `<div class="state"><h3>6 new photos are waiting for your OK.</h3><p>Everything else is safe.</p>${b('big', 'Look at them', 'main/report')}</div>`,
+  sending: () => `<div class="state"><h3>Sending your photos: 312 of 1,840</h3><div class="track"><i style="width:17%"></i></div><p><b>About 3 days left.</b> It works whenever this computer is on and connected. You can use the computer as usual and switch it off at night. It carries on by itself.</p>${act('mini', 'Stop sending', '')}</div>`,
+  offline: () => `<div class="state care"><h3>Can't reach the family archive since Friday.</h3><p>Nothing is lost. It keeps trying, and there is nothing you need to do.</p></div>`,
+  moved: () => `<div class="state care"><h3>Can't find the folder "Scans".</h3><p>Is it on a drive that is unplugged, or has it been moved or renamed? Everything already sent from it is safe.</p><div class="row">${act('mini', 'Show me where it is now', '')}${act('mini', "It's on a drive I'll plug in later", '')}${act('mini', 'Stop watching it', '')}</div></div>`,
+  paused: () => `<div class="state"><h3>Paused until 3:40.</h3><p>Nothing is being sent. Everything already sent is safe.</p>${act('mini', 'Resume now', 'sit:safe')}</div>`,
+};
+function home(people) {
+  const one = people.length === 1;
+  let h = `<h2>Our family archive</h2><p class="soft small" style="margin-top:-12px">Kept at Mike's house</p>${STATE[S.sit]()}`;
+  for (const p of people) {
+    h += `<p class="who-h">${one ? 'Your folders' : p.name}</p>`;
+    h += p.folders.length ? p.folders.map((f, i) => folderCard(f, p.name + i)).join('') : `<div class="card"><div class="txt soft">Nothing of ${p.name}'s is being watched yet.</div>${b('mini', `Choose a folder for ${p.name}`, 'two/whose')}</div>`;
+  }
+  h += `<div class="quiet">${b('plain', 'Watch another folder', one ? '' : 'two/whose')}${b('plain', 'Photos from your phone', 'phone/which')}${b('plain', 'Get something back', '')}${b('plain', 'Help', 'main/help')}</div>`;
+  return `${h}<p class="soft small">${S.sit === 'paused' ? '' : `${act('link', 'Pause for an hour', 'sit:paused')} · ${act('link', 'Pause until tomorrow', 'sit:paused')}`}</p>`;
+}
+const MARIA = () => [
+  { name: 'Pictures', family: true, state: S.sit === 'waiting' ? '1,204 safe · 6 waiting for your OK' : S.sit === 'sending' ? '312 of 1,840 sent' : '1,204 safe' },
+  { name: 'Documents', family: false, state: '638 safe' },
+  ...(S.sit === 'moved' ? [{ name: 'Scans', family: false, state: "Can't be found. 212 already safe." }] : []),
+];
+
+const FLOWS = {
+  in: { tab: ['Getting in', 'From the invitation to "You\'re in"'], steps: [
+    { id: 'msg', frame: 'phone', bar: 'Messages · Mike', html: () => `<div class="bubble">Hi Maria. I've set up a safe place at my house for the family's photos, videos and papers.<br><br>To join, go to <b>archive.example.org</b> on your <b>computer</b> and type these four words:<br><br><span class="words">${WORDS}</span><br><br>Reading this on your computer already? Just click:<br>${b('link', 'archive.example.org/join/river-apple-seven-moon', 'in/phone')}</div><div class="grow"></div><p class="soft small mid">Tap the link to see what a phone shows.</p>`,
+      news: [['A1', 'The invitation has a short address and four ordinary words. It can be read off a phone and typed on a computer.'], ['A1', 'The organiser\'s command prints this whole message, ready to paste.']],
+      today: 'The message holds one link with 32 letters and digits. It only works where it can be clicked.' },
+    { id: 'phone', frame: 'phone', bar: 'archive.example.org', html: () => `<h2>Hello, Maria.</h2><p>This part is done on a computer, not on a phone.</p><ol class="steps"><li><p>On your computer, open the internet (Edge or Chrome).</p></li><li><p>At the very top, type<br><span class="words">archive.example.org</span></p></li><li><p>Then type your four words:<br><span class="words">${WORDS}</span></p></li></ol><p class="soft small">The words work once, until 9 January.</p>`,
+      news: [['A1', 'The phone page tells the person exactly what to type on the computer, and until when it works.']],
+      today: 'The phone page says "Open this same message on your Windows or Linux computer and click the link there." Many relatives have no way to do that.' },
+    { id: 'words', frame: 'web', bar: 'archive.example.org', html: () => `<h2>The family archive</h2><p>Were you invited? Type the four words from your invitation.</p><input class="field" id="w" aria-label="The four words" value="${WORDS}"><p class="soft small">Capital letters and spaces don't matter.</p>${b('big', 'Continue', 'in/get')}<div class="grow"></div>`,
+      news: [['A1', 'The front page of the address takes the four words.']],
+      today: 'The front page says "There is nothing to see here."' },
+    { id: 'get', frame: 'web', bar: 'archive.example.org', html: () => `<h2>Hello, Maria.</h2><p>This puts a small app on your computer. It keeps the family's photos, videos and papers safe at Mike's house.</p><ol class="steps">
+        <li>${b('big', 'Get the app for Windows', 'in/hello')}</li>
+        <li><p>Your browser may ask about the file. Choose <b>Keep</b>.</p><div class="pic dl"><span>Family archive setup.exe isn't commonly downloaded.</span><span class="ring">Keep</span></div></li>
+        <li><p>Open the file. Windows may show a blue box. Click <b>More info</b>, then <b>Run anyway</b>.</p><div class="pic blue"><b>Windows protected your PC</b><span>Microsoft Defender SmartScreen prevented an unrecognised app from starting.</span><span><span class="ring">More info</span></span><span style="align-self:flex-end"><span class="ring btnish">Run anyway</span> <span class="btnish">Don't run</span></span></div><p class="soft small">Windows shows this for any program it has not seen often. This one was made for our family.</p></li>
+      </ol><p class="soft small">The app then starts by itself and already knows who you are.</p>`,
+      news: [['A2', 'Each warning is shown before the person meets it, with what to click.'], ['A2', 'The downloaded file has a plain name. Today it is "Reliquary (a3f9…@address).exe".'], ['A2', 'With a code-signing certificate, step 3 goes away altogether. That decision is still yours.']],
+      today: 'The page says "Then open the file that was downloaded" and mentions no warnings.' },
+    { id: 'hello', frame: 'app', html: () => `<div class="grow"></div><h2>Hello, Maria. You're in.</h2><p>This is where our family keeps its photos, videos and papers safe, at Mike's house.</p><div class="note"><b>You choose who sees each folder:</b> the whole family, or only you and Mike. Mike looks after the archive and can see everything in it.</div><div class="grow"></div>${b('big', 'Continue', 'phone/found')}`,
+      news: [['B2', '"At Mike\'s house", so that "home" is not taken for the person\'s own.'], ['B3', 'The window is called "Family archive" everywhere. "Reliquary" appears only as small print in Help.'], ['B4', 'That Mike can see everything is said here, on a screen everybody passes.']],
+      today: '"This is where our family keeps its photos, videos and papers safe." The window is titled "Reliquary".' },
+  ] },
+  phone: { tab: ['Phone photos', 'Where most of the photos are'], steps: [
+    { id: 'found', frame: 'app', html: () => `<h2>We found these on your computer</h2><p class="soft">For each one, choose who should see it, or leave it out.</p>
+      ${[['Pictures', 'in your Pictures folder · about 1,840 photos and videos · 2009 to 2026'], ['Documents', 'in your Documents folder · 638 documents · 2012 to 2026']].map(([n, d], i) => `<div class="found"><div><b>${n}</b> ${act('link', 'Show me', '')}<div class="soft small">${d}</div></div><div class="seg" role="group" aria-label="${n}">${[['family', 'The whole family'], ['personal', 'Only me and Mike'], ['no', "Don't add"]].map(([k, t]) => act('', t, `pick:${i}:${k}`, `aria-pressed="${S.pick[i] === k}"`)).join('')}</div></div>`).join('')}
+      <div class="found other"><div><b>Photos on your phone</b><div class="soft small">Most family photos are on phones. They can be kept safe too.</div></div><div class="row">${b('mini', 'Set this up', 'phone/which')}${act('mini', 'Not now', '')}</div></div>
+      <p class="soft small">Mike can see everything in the archive, also what is "Only me and Mike".</p>${b('big', 'Add 2 collections', 'main/home')}`,
+      news: [['A3', 'The phone is offered where the person is already choosing what to add. It is also on the main screen.'], ['D1', '"Show me" opens a few examples before the person decides who sees a collection.'], ['B4', 'One line on what Mike can see.']],
+      today: 'The list holds only what is on the computer. Nothing in the app mentions phones unless iCloud for Windows happens to be installed.' },
+    { id: 'which', frame: 'app', html: () => `${b('back', '‹ Back', 'main/home')}<h2>Which phone do you have?</h2><div class="grow"></div>${b('big', 'An iPhone', 'phone/icloud')}${b('plain', 'Another phone<small>Samsung, Pixel, Motorola and others</small>', 'phone/android')}<div class="grow"></div><p class="soft small">An iPhone has an apple on its back.</p>`,
+      news: [['A3', 'One question, in words about the object and not about systems.']], today: 'This screen does not exist.' },
+    { id: 'icloud', frame: 'app', html: () => `${b('back', '‹ Back', 'phone/which')}<h2>Are your iPhone's photos kept in iCloud?</h2><p>To check, on the iPhone: open <b>Settings</b>, tap <b>your name</b> at the top, then <b>iCloud</b>, then <b>Photos</b>.</p><div class="pic">Sync this iPhone <span class="toggle" aria-hidden="true"><i></i></span></div><p>Is this switch green?</p><div class="grow"></div>${b('big', 'Yes, it is green', 'phone/store')}${b('plain', 'No, or I can\'t tell<small>Then we use the charging cable instead</small>', 'phone/cable')}`,
+      news: [['A3', 'The app finds out which route fits, and falls back to the cable when in doubt.']], today: 'This screen does not exist.' },
+    { id: 'store', frame: 'app', html: () => `${b('back', '‹ Back', 'phone/icloud')}<h2>Three steps, about ten minutes</h2><ol class="steps"><li><p>Get Apple's free program "iCloud".</p>${act('mini', 'Open the Microsoft Store for me', '')}</li><li><p>Open it and sign in with the same Apple account as on your phone. The phone will show a code to type in.</p></li><li><p>Tick <b>Photos</b> and press <b>Apply</b>.</p></li></ol><p class="soft small">Then come back here. The app notices by itself when your photos arrive.</p>${b('big', "I've done that", 'phone/wait')}${b('link', 'Stuck? Tell Mike', 'main/tell')}`,
+      news: [['A3', 'The set-up of Apple\'s program is walked through, with a button that opens the right place.'], ['C5', '"Stuck? Tell Mike" is offered where people are most likely to get stuck.']], today: 'The relative, or you, must know to install iCloud for Windows first.' },
+    { id: 'wait', frame: 'app', html: () => `<div class="grow"></div><h2>Waiting for your iPhone photos to arrive</h2><div class="track"><i style="width:30%"></i></div><p class="soft">The first time, this can take an hour or more. You can close this window. A notice will tell you when they are here.</p><div class="grow"></div>${b('plain', 'Back to my folders', 'main/home')}`,
+      news: [['A3', 'Nobody has to sit and watch. Press Next to see what follows.']], today: 'This screen does not exist.' },
+    { id: 'here', frame: 'app', html: () => `<h2>Your iPhone photos are here</h2><p>3,214 photos and 96 videos, from 2016 to 2026. Who should see them?</p><div class="grow"></div>${b('big', 'The whole family', 'main/home')}${b('plain', 'Only me and Mike', 'main/home')}${b('plain', "Don't add them", 'main/home')}<div class="grow"></div><p class="soft small">Photos you take from now on arrive here by themselves and wait for your OK.</p>`,
+      news: [['A3', 'From here on it is a watched folder like any other.']], today: 'Works today, but only if the person finds "iPhone photos (iCloud)" in the list of folders.' },
+    { id: 'cable', frame: 'app', html: () => `${b('back', '‹ Back', 'phone/which')}<h2>Plug your phone into this computer</h2><ol class="steps"><li><p>Use the charging cable.</p></li><li><p>Unlock the phone.</p></li><li><p>If the phone asks, tap <b>Trust</b> or <b>Allow</b>.</p></li></ol><div class="track"><i style="width:30%"></i></div><p class="soft">Looking for a phone…</p><div class="grow"></div>${b('plain', 'Not now', 'main/home')}`,
+      news: [['A3', 'The cable route, for phones whose photos are in no cloud. Press Next for what follows.']], today: 'The app looks for a plugged-in phone only during a search, and says nothing about how.' },
+    { id: 'copy', frame: 'app', html: () => `<h2>Found Maria's iPhone</h2><p>812 photos and videos are on it. Copy them to this computer?</p><div class="note">They go into <b>Pictures › From my phone</b>. Nothing on the phone is changed or removed.</div><div class="grow"></div>${b('big', 'Copy them', 'main/home')}${b('plain', 'Not now', 'main/home')}<p class="soft small">Only photos stored on the phone itself can be copied this way. To add newer ones later, plug the phone in again.</p>`,
+      news: [['A3', 'Says where the copies go, that the phone is untouched, and what this route cannot do.']], today: 'The same step exists, as a line in the list of found collections.' },
+    { id: 'android', frame: 'app', html: () => `${b('back', '‹ Back', 'phone/which')}<h2>Two ways to bring them in</h2>${b('big', 'With the charging cable<small>Quick. Do it again whenever you want to add newer photos.</small>', 'phone/cable')}${b('plain', 'From Google Photos<small>Google sends a copy every two months. Setting it up takes a few steps on Google\'s website.</small>', 'phone/google')}<div class="grow"></div>`,
+      news: [['A3', 'For other phones, the simple route first.']], today: 'This screen does not exist.' },
+    { id: 'google', frame: 'app', html: () => `${b('back', '‹ Back', 'phone/android')}<h2>A copy from Google Photos</h2><ol class="steps"><li>${act('mini', "Open Google's page for me", '')}</li><li><p>Press <b>Deselect all</b>, then tick only <b>Google Photos</b>.</p></li><li><p>Choose <b>Export every 2 months for 1 year</b>.</p></li><li><p>When Google's email arrives, press its <b>Download</b> button.</p></li></ol><p class="soft small">The app finds the download by itself. Google needs some hours to prepare it. In a year step 3 has to be done again, and the app will remind you.</p>${b('big', 'Done', 'main/home')}`,
+      news: [['A3', 'Google\'s export, step by step, with its real limits said plainly.']], today: 'The app recognises such a download but nothing tells the person to make one.' },
+  ] },
+  main: { tab: ['Main screen', 'The screen people see most'], steps: [
+    { id: 'home', frame: 'app', sit: true, html: () => home([{ name: 'Maria', folders: MARIA() }]),
+      news: [['C1', 'One large line answers "is everything all right?". When something needs doing, the button is in it. Try "Show a situation" above the window.'], ['C1', '"Watch another folder" is now one of four quiet buttons.'], ['C2', 'A folder picture in place of the box that looked like a tick box.'], ['C3', '"Add new items without asking me" has moved under "More" and asks before it changes. Press "More", then "Change".'], ['C4', 'Text is larger throughout: nothing below 16, most at 18.'], ['C6', 'Pausing can be done here, not only from the icon near the clock.'], ['D2', 'While sending: time left, and that the computer may be switched off.'], ['E1', 'A folder that can\'t be found asks what happened and offers to be shown the new place.']],
+      today: 'A list of folders, each with a line of small grey text such as "Watching · 9 safe at home · 1 waiting for your OK · 1 skipped · 1 held back". The largest button is "Watch another folder".' },
+    { id: 'report', frame: 'app', html: () => `${b('back', '‹ Not now', 'main/home')}<h2>6 new photos from Pictures will be added, for the whole family.</h2><div class="card"><div class="txt"><b>6</b> will be added <span class="soft small">· 21 MB · about a minute</span></div>${act('mini', 'Look at them', '')}</div><div class="card"><div class="txt"><b>1,204</b> already safe <span class="soft small">· not sent again</span></div></div><div class="card"><div class="txt"><b>0</b> held back by you</div></div><div class="card"><div class="txt"><b>2</b> skipped by the app <span class="soft small">· screenshots</span></div>${act('mini', 'See why', '')}</div><div class="grow"></div>${b('big', 'Add 6 items', 'main/done')}`,
+      news: [['D4', 'The heading is the whole report in one sentence. The four numbers stay underneath.'], ['B1', '"For the whole family", with nothing about seeing.']],
+      today: 'The heading is "Pictures: here is what would happen", followed by "The whole family will be able to see these."' },
+    { id: 'done', frame: 'app', html: () => `<div class="grow"></div><div class="check" aria-hidden="true">✓</div><h2 class="mid">6 items are safe in the family archive</h2><p class="soft mid">They are kept for the whole family.</p><div class="grow"></div>${b('big', 'Done', 'main/home')}`,
+      news: [['B1', '"Kept for the whole family." You chose to change the words until there is a place to look.'], ['B2', '"Safe in the family archive" in place of "safe at home".']],
+      today: '"6 items are safe at home. The whole family can see them now."' },
+    { id: 'help', frame: 'app', html: () => `${b('back', '‹ Back', 'main/home')}<h2>Help</h2>
+      <details><summary>How can I tell that my things are safe?</summary><p>The first line of the main screen says so. "Safe" means the archive at Mike's house has confirmed that it holds them.</p></details>
+      <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and Mike. Mike looks after the archive and can see everything in it.</p></details>
+      <details><summary>I deleted something by mistake. Can I get it back?</summary><p>Yes. Choose "Get something back" on the main screen. Deleting a file on your computer never removes it from the archive.</p></details>
+      <details><summary>Does the app change my files?</summary><p>No. It only reads them. It never changes, moves or deletes anything on your computer.</p></details>
+      <details><summary>If you want to stop</summary><p>"More", then "Stop watching" on each folder. What is already in the archive stays there. To have something removed, ask Mike from "Get something back".</p></details>
+      ${b('big', 'Tell Mike something is wrong', 'main/tell')}<label class="line"><input type="checkbox" id="large" data-act="large" ${S.large ? 'checked' : ''}> Larger text</label><p class="soft small">Reliquary, version 0.2.0</p>`,
+      news: [['C5', 'Five questions in plain words, and one button to reach you.'], ['C4', 'A "Larger text" switch. It works in this mock-up.'], ['E5', '"If you want to stop" is answered.']],
+      today: 'There is no help anywhere in the app.' },
+    { id: 'tell', frame: 'app', html: () => S.sent ? `<div class="grow"></div><div class="check" aria-hidden="true">✓</div><h2 class="mid">Mike has been told</h2><p class="soft mid">He will get in touch with you.</p><div class="grow"></div>${b('big', 'Done', 'main/home')}` : `${b('back', '‹ Back', 'main/help')}<h2>Tell Mike something is wrong</h2><label for="what">What happened? You can leave this empty.</label><textarea class="field" id="what"></textarea><div class="note">Mike also gets a short report from the app: which folders are watched, how many items are safe or waiting, and any trouble it has had. No names of files.</div><div class="grow"></div>${act('big', 'Send to Mike', 'send')}`,
+      news: [['C5', 'The person does not have to describe the problem well. The app adds what you need to help by phone.']],
+      today: 'A relative with a problem can only call you, and the app keeps no record you could look at.' },
+    { id: 'close', frame: 'app', html: () => `<div class="grow"></div><h2>It keeps working in the background</h2><p>You can close this window. The family archive carries on looking after your folders.</p><p>To open it again, click its picture near the clock. It may be behind the small arrow.</p><div class="tray" aria-hidden="true"><span>⌃</span><span class="dot"></span><span>10:14</span></div><p class="soft small">Or find "Family archive" in the Start menu.</p><div class="grow"></div>${b('big', 'All right', 'main/home')}`,
+      news: [['C6', 'Shown once, the first time the window is closed. Try the × at the top of any app window.']],
+      today: 'The window disappears without a word. Windows 11 hides the icon near the clock by default.' },
+  ] },
+  two: { tab: ['Two people', 'One Windows account, shared'], steps: [
+    { id: 'second', frame: 'app', html: () => `<div class="grow"></div><h2>This computer already keeps Maria's things.</h2><p>Does José use this computer too?</p><div class="grow"></div>${b('big', 'Yes, add José', 'two/both')}${b('plain', 'No, this is a mistake<small>Nothing is changed, and the invitation is not used up</small>', 'two/mistake')}`,
+      news: [['G', 'José opened his own invitation on the computer he shares with Maria. This is the only way a second person appears.'], ['G', 'Someone who is alone on a computer never sees this, or anything else on these four screens.']],
+      today: 'A second invitation on the same account is refused.' },
+    { id: 'both', frame: 'app', html: () => `<div class="grow"></div><h2>Hello, José. You're in.</h2><p>You and Maria share this computer.</p><div class="note">Anyone who uses this computer can see both Maria's and your things in this app, just as you can open each other's folders.</div><div class="grow"></div>${b('big', 'Continue', 'two/home2')}`,
+      news: [['G', 'No password between the two. A password would promise a privacy the shared computer does not give, so the app says how it is.']],
+      today: 'Does not exist.' },
+    { id: 'home2', frame: 'app', html: () => home([{ name: 'Maria', folders: MARIA() }, { name: 'José', folders: [] }]),
+      news: [['G', 'The same main screen, with a heading for each name. The line at the top covers both.']], today: 'Does not exist.' },
+    { id: 'whose', frame: 'app', html: () => `${b('back', '‹ Cancel', 'two/home2')}<h2>Whose folder will this be?</h2><div class="grow"></div>${b('plain', 'Maria\'s', 'two/level')}${b('plain', 'José\'s', 'two/level')}<div class="grow"></div><p class="soft small">Each folder belongs to one of you.</p>`,
+      news: [['G', 'The one extra question, asked before choosing a folder. The search asks it for each collection it finds.']], today: 'Does not exist.' },
+    { id: 'level', frame: 'app', html: () => `${b('back', '‹ Back', 'two/whose')}<h2>Who should see what is in Scans?</h2><div class="grow"></div>${b('big', 'Only José and Mike<small>Suggested for documents</small>', 'two/home3')}${b('plain', 'The whole family', 'two/home3')}<div class="grow"></div><p class="soft small">This is about who can see it, not a lock: Mike can always see it.</p>`,
+      news: [['G', '"Only José and Mike", with the name, since "me" would be unclear on a shared computer.']], today: '"Only me and Mike".' },
+    { id: 'home3', frame: 'app', html: () => home([{ name: 'Maria', folders: MARIA() }, { name: 'José', folders: [{ name: 'Scans', family: false, me: 'José', state: 'The report is ready. Nothing has been sent.' }] }]),
+      news: [['G', 'Both people, each with their own folders and their own choice of who sees them.']], today: 'Does not exist.' },
+    { id: 'mistake', frame: 'app', html: () => `<div class="grow"></div><h2>Nothing was changed.</h2><p>José's invitation has not been used. It still works on another computer.</p><div class="grow"></div>${b('big', 'Back to Maria\'s folders', 'main/home')}`,
+      news: [['G', 'A wrong click costs nothing.']], today: 'Does not exist.' },
+  ] },
+};
+
+function frame(s) {
+  const body = `<div class="scr${S.large ? ' large' : ''}" id="scr">${s.html()}</div>`;
+  if (s.frame === 'phone') return `<div class="win phone"><div class="bar"><b>${esc(s.bar)}</b></div>${body}</div>`;
+  if (s.frame === 'web') return `<div class="win"><div class="bar"><span aria-hidden="true">‹ ›</span><span class="addr">${esc(s.bar)}</span></div>${body}</div>`;
+  return `<div class="win"><div class="bar"><span class="fold" style="transform:scale(.6);margin:0 -6px" aria-hidden="true"></span><b>Family archive</b><button class="x" data-go="main/close" aria-label="Close the window">×</button></div>${body}</div>`;
+}
+function render() {
+  const f = FLOWS[S.flow];
+  const s = f.steps[S.at];
+  document.getElementById('tabs').innerHTML = Object.entries(FLOWS).map(([k, v], i) => `<button data-flow="${k}" aria-pressed="${k === S.flow}">${i + 1}. ${v.tab[0]}<small>${v.tab[1]}</small></button>`).join('');
+  document.getElementById('sit').hidden = !s.sit;
+  document.getElementById('situation').value = S.sit;
+  document.getElementById('frame').outerHTML = `<div id="frame" style="width:100%;display:flex;justify-content:center">${frame(s)}</div>`;
+  document.getElementById('where').textContent = `Screen ${S.at + 1} of ${f.steps.length}`;
+  document.getElementById('prev').disabled = S.at === 0;
+  document.getElementById('next').disabled = S.at === f.steps.length - 1;
+  document.getElementById('notes').innerHTML = `<h2>What is new on this screen</h2><ul>${s.news.map(([t, x]) => `<li><span class="tag">${t}</span><p>${esc(x)}</p></li>`).join('')}</ul><p class="today"><b>Today:</b> ${esc(s.today)}</p>`;
+}
+function go(to) {
+  const [flow, id] = to.split('/');
+  const at = FLOWS[flow].steps.findIndex((s) => s.id === id);
+  if (at < 0) return;
+  Object.assign(S, { flow, at, more: null, sure: false });
+  if (id !== 'tell') S.sent = false;
+  render();
+  document.getElementById('frame').scrollIntoView({ block: 'nearest' });
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, input[data-act]');
+  if (!t) return;
+  if (t.dataset.flow) return go(`${t.dataset.flow}/${FLOWS[t.dataset.flow].steps[0].id}`);
+  if (t.id === 'prev' || t.id === 'next') { S.at += t.id === 'next' ? 1 : -1; S.more = null; S.sure = false; return render(); }
+  if (t.dataset.go) return go(t.dataset.go);
+  const [what, a, c] = (t.dataset.act || '').split(':');
+  if (what === 'more') { S.more = S.more === a ? null : a; S.sure = false; }
+  else if (what === 'sure') { if (a === 'ask') S.sure = true; else { S.sure = false; if (a === 'yes') S.auto = true; if (a === 'no') S.auto = false; } }
+  else if (what === 'sit') S.sit = a;
+  else if (what === 'pick') S.pick[+a] = c;
+  else if (what === 'large') S.large = t.checked;
+  else if (what === 'send') S.sent = true;
+  else return;
+  render();
+});
+document.getElementById('situation').addEventListener('change', (e) => { S.sit = e.target.value; S.more = null; render(); });
+render();
+</script>

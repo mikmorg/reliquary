@@ -92,4 +92,4 @@ The rule: **a person who is alone on a computer never sees any of this.** No "wh
 2. **C1 to C6.** The screen people see most.
 3. **D and E.** Polishing of steps that already work.
 
-The next step proposed is to draw the changed screens in the clickable mock-up for the owner to react to, before anything is built.
+The changed screens for A, B, C, G and parts of D and E are drawn in a clickable mock-up, `docs/mockups/proposed-changes.html` (the owner said yes to drawing them on 2026-12-26; nothing is built). It replaces the earlier prototype for these screens.
