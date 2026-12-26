@@ -77,6 +77,7 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
     let nested: HashSet<_> = index::folders(c)?.into_iter().filter(|o| o.id != f.id && o.path.starts_with(&f.path)).map(|o| o.path).collect();
     let t = now();
     let first = f.phase == phase::LOOKING;
+    let put = e.put_here(&f.path);
     let mut seen = 0u64;
     let mut settling = false;
     let mut skipped_dirs: Vec<(String, String, &'static str)> = vec![];
@@ -200,7 +201,7 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
                 st::SETTLING
             } else if stand_in {
                 st::CLOUD
-            } else if t - (if first { mtime } else { platform::arrived(m) }) < e.tune.settle && mtime <= t && same.is_none_or(|o| !o.hashed) {
+            } else if !put.contains(&f.path.join(rel)) && t - (if first { mtime } else { platform::arrived(m) }) < e.tune.settle && mtime <= t && same.is_none_or(|o| !o.hashed) {
                 settling = true;
                 st::SETTLING
             } else {
@@ -227,6 +228,10 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
         tx.execute("UPDATE folders SET scanned=?2 WHERE id=?1", params![f.id, t])?;
     }
     tx.commit()?;
+    if !put.is_empty() {
+        e.progress(|l| l.put.retain(|p| !put.contains(p)));
+        e.changed();
+    }
     if settling {
         e.scan_later(&f.id, e.tune.settle + 1);
     }

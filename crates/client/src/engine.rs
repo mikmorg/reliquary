@@ -81,6 +81,9 @@ pub struct Live {
     troubles: Vec<(i64, String, u32)>,
     /// Folders that someone else on this computer has given to the archive.
     others: Vec<(PathBuf, String)>,
+    /// What this app has just put back. It is whole, so there is no waiting to
+    /// see whether somebody is still writing it.
+    pub put: HashSet<PathBuf>,
 }
 
 pub struct Inner {
@@ -105,6 +108,9 @@ struct Counts {
     unreadable: u64,
     cloud: u64,
     checking: u64,
+    /// Of those, the ones that are looked at in a few minutes. Large files that
+    /// change every day wait their turn for days, and the report says so.
+    fresh: u64,
     queued: u64,
     queued_bytes: u64,
 }
@@ -115,6 +121,10 @@ impl Inner {
     }
     pub fn progress(&self, f: impl FnOnce(&mut Live)) {
         f(&mut self.live.lock().unwrap())
+    }
+    /// What was put back into this folder and has not been looked at since.
+    pub fn put_here(&self, folder: &Path) -> HashSet<PathBuf> {
+        self.live.lock().unwrap().put.iter().filter(|p| p.starts_with(folder)).cloned().collect()
     }
     pub fn changed(&self) {
         self.rev.fetch_add(1, Relaxed);
@@ -230,16 +240,19 @@ impl Inner {
             }
         }
         let mut m: HashMap<String, Counts> = HashMap::new();
-        for row in c.prepare_cached("SELECT folder,state,held>0,COUNT(*),SUM(size) FROM files WHERE gone IS NULL GROUP BY 1,2,3")?.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)? as u64, r.get::<_, i64>(4)? as u64))
+        for row in c.prepare_cached("SELECT folder,state,held>0,COUNT(*),SUM(size),SUM(reason IS ?1) FROM files WHERE gone IS NULL GROUP BY 1,2,3")?.query_map([crate::scan::OFTEN], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)? as u64, r.get::<_, i64>(4)? as u64, r.get::<_, i64>(5)? as u64))
         })? {
-            let (f, state, held, n, b) = row?;
+            let (f, state, held, n, b, often) = row?;
             let x = m.entry(f).or_default();
             match (state, held) {
                 (0, _) => x.skipped += n,
                 (1, _) => x.unreadable += n,
                 (2, _) => x.cloud += n,
-                (3 | 4, _) => x.checking += n,
+                (3 | 4, _) => {
+                    x.checking += n;
+                    x.fresh += n - often;
+                }
                 (8, _) => x.already += n,
                 (_, true) => x.held += n,
                 (6, _) => x.already += n,
@@ -1398,7 +1411,7 @@ fn phone_state(e: &Inner) -> Value {
 /// folders, never files.
 fn tell(e: &Inner, words: &str) -> Result<Value> {
     use std::fmt::Write as _;
-    let st = status(e, &*e.db.lock().unwrap())?;
+    let st = status(e, &e.db.lock().unwrap())?;
     let mut r = format!("Version {} on {}. {}\n", reliquary_common::VERSION, platform::os_name(), st["tray"]["text"].as_str().unwrap_or(""));
     for b in st["banners"].as_array().into_iter().flatten() {
         let _ = writeln!(r, "Shown to them: {}", b["title"].as_str().unwrap_or(""));
@@ -1509,7 +1522,8 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     let mut reports = 0;
     let mut sending = (0u64, 0u64);
     let mut lost_drive = None;
-    let mut cloud = 0;
+    let (mut cloud, mut fresh) = (0, 0);
+    let getting: (i64, i64) = c.query_row("SELECT COALESCE(SUM(state<>0),0),COUNT(*) FROM getting", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let fs: Vec<Value> = folders
         .iter()
         .map(|f| {
@@ -1530,17 +1544,19 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
                 lost_drive.get_or_insert(f.name.clone());
             }
             cloud += x.cloud;
+            // just put back, and about to be looked at
+            let put = if getting.1 == 0 { l.put.iter().filter(|p| p.starts_with(&f.path)).count() as u64 } else { 0 };
+            fresh += x.fresh + put;
             safe_all += x.already;
             bytes_left += x.queued_bytes;
             let look = l.scanning.as_ref().filter(|s| s.0 == f.id).map(|s| json!({"done": s.1, "total": s.2}));
             json!({
                 "id": f.id, "name": f.name, "path": f.path, "level": f.level, "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
-                "already": x.already, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking,
+                "already": x.already, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking, "fresh": x.fresh + put,
                 "sending": (x.queued > 0).then(|| json!({"done": done, "total": batch})), "looking": look, "asked_personal": f.asked_personal,
             })
         })
         .collect();
-    let getting: (i64, i64) = c.query_row("SELECT COALESCE(SUM(state<>0),0),COUNT(*) FROM getting", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let vanished: Vec<Value> = c
         .prepare_cached("SELECT v.folder,v.dir,v.n,f.name FROM vanished v JOIN folders f ON f.id=v.folder WHERE done=0 AND f.connected=1 ORDER BY v.at DESC LIMIT 3")?
         .query_map([], |r| {
@@ -1609,6 +1625,8 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
         ("moving", "Looking through your folders.".into())
     } else if folders.is_empty() {
         ("calm", "Nothing is being watched yet.".into())
+    } else if fresh > 0 {
+        ("calm", many(fresh, "Looking at 1 new item. The rest is safe.", "Looking at {} new items. The rest is safe."))
     } else {
         ("calm", "Everything is safe.".into())
     };

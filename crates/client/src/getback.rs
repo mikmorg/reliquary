@@ -436,7 +436,12 @@ pub fn round(e: &Inner, c: &mut Connection) -> Result<bool, Trouble> {
     let Some((id, hash, size, mtime, dest)) = next else { return Ok(false) };
     let Some(net) = e.net() else { return Ok(false) };
     match fetch(e, &net, &hash, size as u64, mtime, Path::new(&dest)) {
-        Ok(p) => c.execute("UPDATE getting SET state=1,put=?2 WHERE id=?1", params![id, p.to_string_lossy()]).map_err(db)?,
+        Ok(p) => {
+            e.progress(|l| {
+                l.put.insert(p.clone());
+            });
+            c.execute("UPDATE getting SET state=1,put=?2 WHERE id=?1", params![id, p.to_string_lossy()]).map_err(db)?
+        }
         Err(Fetch::Net(t)) => return Err(t),
         Err(Fetch::Bad(why)) => c.execute("UPDATE getting SET state=2,error=?2 WHERE id=?1", params![id, why]).map_err(db)?,
     };
@@ -461,7 +466,9 @@ fn done(e: &Inner, c: &Connection) -> Result<()> {
     g["names"] = json!(failed.iter().take(5).map(|f| Path::new(&f.0).file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>());
     index::put(c, "got", &g)?;
     index::notice(c, "back", &format!("{} {} back on this computer.", reliquary_common::items(ok as u64), if ok == 1 { "is" } else { "are" }))?;
-    for f in index::folders(c)? {
+    let folders = index::folders(c)?;
+    e.progress(|l| l.put.retain(|p| folders.iter().any(|f| !f.stopped && p.starts_with(&f.path))));
+    for f in folders {
         if dests.iter().any(|d| Path::new(d).starts_with(&f.path)) {
             e.scan_later(&f.id, 0);
         }

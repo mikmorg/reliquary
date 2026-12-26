@@ -284,7 +284,7 @@ async fn join_page(State(app): State<App>, UrlPath(code): UrlPath<String>, h: He
     } else {
         let steps = if linux {
             format!(
-                "<li><a class=b href='{}'>Get the app for Linux</a><li><p>Open your Downloads. Right-click the file, choose <b>Properties</b>, and allow it to run as a program.</p><div class='pic dl'><span>Executable as program</span><span class=on></span></div><li><p>Open the file. The app starts and already knows who you are.</p>",
+                "<li><a class=b href='{}'>Get the app for Linux</a><li><p>Open your Downloads. Right-click the file, choose <b>Properties</b>, and allow it to run as a program.</p><div class='pic dl'><span>Executable as program</span><span class=on></span></div><li><p>Open the file.</p>",
                 get("linux")
             )
         } else {

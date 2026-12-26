@@ -33,7 +33,7 @@ button:disabled { opacity: .45; cursor: default; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; } .row > * { flex: 1 1 140px; }
 .note, .warn { border-radius: 12px; padding: 12px 14px; font-size: 16px; display: flex; gap: 10px 12px; align-items: center; flex-wrap: wrap; }
 .note { background: var(--accent-soft); } .warn { background: var(--warn-soft); color: var(--warn); }
-.note > span, .warn > span { flex: 1 1 220px; }
+.note > p, .warn > p, .note > span { flex: 1 1 220px; }
 .warn .mini { border-color: currentColor; font-weight: 700; }
 .track { height: 12px; background: var(--line); border-radius: 6px; overflow: hidden; }
 .track i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
@@ -111,6 +111,6 @@ html.large .screen, html.large .word { zoom: 1.2; }
 .seg button.no[aria-pressed=true] { background: var(--line); border-color: var(--line); color: var(--ink); }
 .found { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .word { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: min(92vw, 560px); background: var(--ink); color: var(--bg); border-radius: 12px; padding: 10px 14px; display: flex; gap: 14px; align-items: center; box-shadow: 0 6px 24px rgba(0,0,0,.3); }
-.word[hidden] { display: none; } .word button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; min-height: 36px; }
+.word.off { visibility: hidden; padding: 0; } .word button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; min-height: 36px; }
 /* room for the message, so it never lies on top of the last button */
 .wordy .screen { padding-bottom: 96px; }

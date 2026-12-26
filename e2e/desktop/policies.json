@@ -1,0 +1,4 @@
+{ "policies": {
+  "Certificates": { "Install": ["/ca/ca.crt"] }, "DisableTelemetry": true, "DisableFirefoxStudies": true, "DontCheckDefaultBrowser": true, "DisableAppUpdate": true,
+  "OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "NoDefaultBookmarks": true, "DefaultDownloadDirectory": "/home/person/Downloads", "PromptForDownloadLocation": false,
+  "UserMessaging": { "SkipOnboarding": true, "WhatsNew": false }, "NetworkPrediction": false, "CaptivePortal": false } }

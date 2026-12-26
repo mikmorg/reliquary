@@ -72,9 +72,9 @@ function say(text, undo) {
 }
 function showWord() {
   const w = $('word');
-  w.hidden = !word;
+  w.classList.toggle('off', !word);
   document.body.classList.toggle('wordy', !!word);
-  w.innerHTML = word ? `<span>${esc(word.text)}</span>${word.undo ? button('', 'Undo', 'undo') : ''}` : '';
+  w.innerHTML = word ? `<p>${esc(word.text)}</p>${word.undo ? button('', 'Undo', 'undo') : ''}` : '';
 }
 const folder = (id) => S.st.folders.find((f) => f.id === id);
 
@@ -176,7 +176,7 @@ const views = (screen, a, now) =>
 
 function banner(b) {
   const more = b.id === 'paused' ? button('mini', 'Resume now', 'resume') : b.id === 'trouble' ? button('mini', 'All right', 'forget') : b.id === 'disconnected' ? button('mini', 'I have a new invitation', 'go', ['invite']) : '';
-  return `<div class="${b.k}"><span><b>${esc(b.title)}</b> ${esc(b.text)}</span>${more}</div>`;
+  return `<div class="${b.k}"><p><b>${esc(b.title)}</b> ${esc(b.text)}</p>${more}</div>`;
 }
 const banners = () => S.st.banners.map(banner).join('');
 
@@ -230,7 +230,11 @@ function headline() {
     const safe = sum('already');
     const but = [sum('unreadable') && `${items(sum('unreadable'))} could not be read`, sum('cloud') && `${items(sum('cloud'))} ${is(sum('cloud'))} still in iCloud or OneDrive`].filter(Boolean);
     const when = all[0].checked_at ? ` Last checked ${clock(all[0].checked_at)}.` : '';
-    h = box(but.length ? '✓ Everything the app can reach is safe.' : '✓ Everything is safe.', `${items(safe)} ${is(safe)} in the family archive.${but.length ? ` ${but.join(', and ')}.` : ''}${when}`);
+    const fresh = sum('fresh');
+    // nothing is called safe that has not been looked at yet
+    const news = fresh ? ` ${fresh === 1 ? '1 new item has' : `${num(fresh)} new items have`} just been found, and will be looked at in a few minutes.` : '';
+    if (!safe) h = fresh ? box('Looking at your files.', news.trim()) : box('Nothing from your folders is in the family archive yet.', `${but.length ? `${but.join(', and ')}. ` : ''}New files are noticed by themselves.${when}`);
+    else h = box(but.length ? '✓ Everything the app can reach is safe.' : fresh ? '✓ Everything the app has looked at is safe.' : '✓ Everything is safe.', `${items(safe)} from your folders ${is(safe)} in the family archive.${news}${but.length ? ` ${but.join(', and ')}.` : ''}${when}`);
   }
   // what the headline did not say
   const rest = all.map((s, i) => s.banners.filter((b) => !used.has(b.id)).map((b) => at(i, banner(b))).join('')).join('');
@@ -257,21 +261,21 @@ const SCREENS = {
   invite: () => `${S.a.from ? back('Back', 'go', [S.a.from]) : ''}<h2>${S.a.from ? 'Another person on this computer' : 'Welcome'}</h2><p>${S.a.from ? 'Type or paste their invitation, not yours.' : 'To begin, use your invitation.'} Paste the link from the message, or type the address and then the four words.</p>
     <form ${act('join')}><input class="search" name="link" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Invitation" placeholder="archive.example.org four little words here" value="${esc(S.a.link || '')}">
     <p class="grow"></p><button class="big" style="margin-top:16px">${S.a.from ? 'Continue' : 'Join the family archive'}</button></form>
-    ${S.err ? `<div class="warn"><span>${esc(S.err)}</span></div>` : ''}<div class="grow"></div><p class="soft small">No invitation? Ask the person in your family who looks after the archive.</p>`,
+    ${S.err ? `<div class="warn"><p>${esc(S.err)}</p></div>` : ''}<div class="grow"></div><p class="soft small">No invitation? Ask the person in your family who looks after the archive.</p>`,
 
-  second: () => `<div class="grow"></div><h2>This computer already keeps ${esc(S.a.here)}'s things.</h2><p>Does ${esc(S.a.name)} use this computer too?</p>${S.err ? `<div class="warn"><span>${esc(S.err)}</span></div>` : ''}<div class="grow"></div>
+  second: () => `<div class="grow"></div><h2>This computer already keeps ${esc(S.a.here)}'s things.</h2><p>Does ${esc(S.a.name)} use this computer too?</p>${S.err ? `<div class="warn"><p>${esc(S.err)}</p></div>` : ''}<div class="grow"></div>
     ${button('big', `Yes, add ${esc(S.a.name)}`, 'addsecond', S.a)}${button('plain', 'No, this is a mistake<small>Nothing is changed, and the invitation is not used up</small>', 'notsecond', S.a)}`,
 
   both: () => `<div class="grow"></div><h2>Hello, ${esc(S.a.name)}. You're in.</h2><p>You and ${esc(S.a.here)} share this computer.</p>
-    <div class="note"><span>Anyone who uses this computer can see both ${esc(S.a.here)}'s and your things in this app, just as you can open each other's folders.${S.a.waiting ? ` <b>${org()} has been asked to confirm that it is really you.</b> Until then nothing of yours is sent or shown here.` : ''}</span></div><div class="grow"></div>${button('big', 'Continue', 'go', ['home'])}`,
+    <div class="note"><p>Anyone who uses this computer can see both ${esc(S.a.here)}'s and your things in this app, just as you can open each other's folders.${S.a.waiting ? ` <b>${org()} has been asked to confirm that it is really you.</b> Until then nothing of yours is sent or shown here.` : ''}</p></div><div class="grow"></div>${button('big', 'Continue', 'go', ['home'])}`,
 
-  whose: () => `${back('Cancel', 'go', ['home'])}<h2>${S.a.next === 'back' ? 'Whose things?' : S.a.next === 'which' ? 'Whose phone?' : 'Whose folder will this be?'}</h2><div class="grow"></div>${S.all.map((s, i) => button('plain', `${esc(s.person)}'s`, 'person', [i, S.a.next])).join('')}<div class="grow"></div>${S.a.next === 'places' ? '<p class="soft small">Each folder belongs to one of you.</p>' : ''}`,
+  whose: () => `${back('Cancel', 'go', ['home'])}<h2>${S.a.next === 'back' ? 'Whose things?' : S.a.next === 'which' ? 'Whose phone?' : S.a.next === 'tell' ? 'Who is asking?' : 'Whose folder will this be?'}</h2><div class="grow"></div>${S.all.map((s, i) => button('plain', S.a.next === 'tell' ? esc(s.person) : `${esc(s.person)}'s`, 'person', [i, S.a.next])).join('')}<div class="grow"></div>${S.a.next === 'places' ? '<p class="soft small">Each folder belongs to one of you.</p>' : ''}`,
 
   waiting: () => `<div class="grow"></div><h2>Hello, ${esc(S.st.person)}. Nearly there.</h2><p>This computer is new to the family archive, so ${org()} has been asked to confirm that it is yours.</p>
-    <div class="note"><span><b>Your things are safe in the family archive.</b> You can close this window. A notice will tell you when you can have them back.</span></div><div class="grow"></div>`,
+    <div class="note"><p><b>Your things are safe in the family archive.</b> You can close this window. A notice will tell you when you can have them back.</p></div><div class="grow"></div>`,
 
   welcome: () => `<div class="grow"></div><h2>Hello, ${esc(S.st.person)}. You're in.</h2><p>This is where our family keeps its photos, videos and papers safe, at ${org()}'s house.</p>
-    <div class="note"><span><b>You choose who sees each folder:</b> the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it.</span></div><div class="grow"></div>${button('big', 'Continue', 'go', ['start'])}`,
+    <div class="note"><p><b>You choose who sees each folder:</b> the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it.</p></div><div class="grow"></div>${button('big', 'Continue', 'go', ['start'])}`,
 
   start: () => `<h2>How would you like to start?</h2><div class="grow"></div>${button('big', 'Look for my photos, videos and documents<small>The app finds them and you say yes or no to each</small>', 'find')}
     ${button('plain', "I'll choose the folders myself", 'byhand')}<div class="grow"></div><p class="soft small">Nothing is sent until you have said yes.</p>`,
@@ -303,11 +307,11 @@ const SCREENS = {
     S.all.forEach((st, i) => {
       const w = (x) => `<div data-w="${i}">${x}</div>`;
       for (const v of st.vanished)
-        h += w(`<div class="note"><span><b>The whole folder "${esc(v.name)}" is no longer on this computer.</b> All ${num(v.n)} items are safe in the family archive. If you deleted it on purpose, there is nothing to do.</span>
+        h += w(`<div class="note"><p><b>The whole folder "${esc(v.name)}" is no longer on this computer.</b> All ${num(v.n)} items are safe in the family archive. If you deleted it on purpose, there is nothing to do.</p>
           <span class="row">${button('mini', 'Get it back', 'vanback', v)}${button('mini', 'I meant to do that', 'vanok', v)}</span></div>`);
-      if (st.importing) h += w(`<div class="note"><span><b>${esc(st.importing.what)}.</b> ${st.importing.n ? `${items(st.importing.n)} so far.` : ''}</span></div>`);
-      if (st.found) h += w(`<div class="note"><span><b>Found ${st.found === 1 ? '1 more collection' : `${st.found} more collections`} on this computer.</b></span>${button('mini', 'See what it is', 'go', ['findings'])}</div>`);
-      if (st.summary) h += w(`<div class="note"><span>${esc(st.summary)}</span></div>`);
+      if (st.importing) h += w(`<div class="note"><p><b>${esc(st.importing.what)}.</b> ${st.importing.n ? `${items(st.importing.n)} so far.` : ''}</p></div>`);
+      if (st.found) h += w(`<div class="note"><p><b>Found ${st.found === 1 ? '1 more collection' : `${st.found} more collections`} on this computer.</b></p>${button('mini', 'See what it is', 'go', ['findings'])}</div>`);
+      if (st.summary) h += w(`<div class="note"><p>${esc(st.summary)}</p></div>`);
       if (two()) h += `<h3 class="sec">${esc(st.person)}</h3>`;
       if (st.state === 'waiting') h += `<div class="card"><span class="txt soft">Waiting for ${org()} to confirm that this is really ${esc(st.person)}.</span></div>`;
       else if (two() && st.returning) h += w(`<div class="card"><span class="txt">${esc(st.person)} has things in the archive already.</span>${button('mini', 'Put them on this computer', 'go', ['newpc'])}</div>`);
@@ -330,7 +334,7 @@ const SCREENS = {
     <label class="line"><input type="checkbox" id="large" ${act('large')} ${S.all[0].large ? 'checked' : ''}> Larger text</label><p class="soft small">Reliquary, version ${esc(S.st.version)}</p>`,
 
   tell: () => `${back('Back', 'go', ['help'])}<h2>Tell ${org()} something is wrong</h2><form ${act('tell')} class="col"><label for="words">What happened? You can leave this empty.</label><textarea class="search" id="words" name="words" rows="4">${esc(S.a.words || '')}</textarea>
-    <div class="note"><span>${org()} also gets a short report from the app: which folders are watched, how many items are safe or waiting, and any trouble it has had. No names of files.</span></div>${S.err ? `<div class="warn"><span>${esc(S.err)}</span></div>` : ''}<button class="big">Send to ${org()}</button></form>`,
+    <div class="note"><p>${org()} also gets a short report from the app: which folders are watched, how many items are safe or waiting, and any trouble it has had. No names of files.</p></div>${S.err ? `<div class="warn"><p>${esc(S.err)}</p></div>` : ''}<button class="big">Send to ${org()}</button></form>`,
 
   told: () => `<div class="grow"></div><div class="check" aria-hidden="true">✓</div><h2 class="mid">${org()} has been told</h2><p class="soft mid">${org()} will get in touch with you.</p><div class="grow"></div>${button('big', 'Done', 'go', ['home'])}`,
 
@@ -357,7 +361,7 @@ const SCREENS = {
   cable: () => `${back('Back', 'go', ['which'])}<h2>Plug your phone into this computer</h2><ol class="steps"><li><p>Use the charging cable.</p></li><li><p>Unlock the phone.</p></li><li><p>If the phone asks, tap <b>Trust</b> or <b>Allow</b>.</p></li><li><p>On a phone that is not an iPhone, you may have to choose <b>File transfer</b> in the message about USB.</p></li></ol>
     ${bar(0, 0)}<p class="soft">Looking for a phone…</p><div class="grow"></div>${button('plain mid', 'Not now', 'go', ['home'])}`,
 
-  plugged: () => `${back('Not now', 'go', ['home'])}<h2>Found ${esc(S.a.name)}</h2><p>Copy its photos and videos to this computer?</p><div class="note"><span>They go into <b>Pictures › ${esc(S.a.folder)}</b>. Nothing on the phone is changed or removed. Before anything is sent, you see a report.</span></div><div class="grow"></div>
+  plugged: () => `${back('Not now', 'go', ['home'])}<h2>Found ${esc(S.a.name)}</h2><p>Copy its photos and videos to this computer?</p><div class="note"><p>They go into <b>Pictures › ${esc(S.a.folder)}</b>. Nothing on the phone is changed or removed. Before anything is sent, you see a report.</p></div><div class="grow"></div>
     ${button('big', 'Copy them, to keep for the whole family', 'copyphone', 'family')}${button('plain', `Copy them, only for ${two() ? esc(S.st.person) : 'me'} and ${org()}`, 'copyphone', 'personal')}<p class="soft small">Only photos stored on the phone itself can be copied this way. To add newer ones later, plug the phone in again.</p>`,
 
   android: () => `${back('Back', 'go', ['which'])}<h2>Two ways to bring them in</h2><div class="grow"></div>${button('big', 'With the charging cable<small>Quick. Do it again whenever you want to add newer photos.</small>', 'go', ['cable'])}
@@ -367,7 +371,7 @@ const SCREENS = {
     <li><p>Choose <b>Export every 2 months for 1 year</b>, then <b>Create export</b>.</p></li><li><p>When Google's email arrives, press its <b>Download</b> button, on this computer.</p></li></ol>
     <p class="soft small">The app finds the download in your Downloads folder by itself. Google needs some hours to prepare it. In a year this has to be done again, and the app will remind you.</p><div class="grow"></div>${button('big', 'Done', 'googledone')}`,
 
-  places: () => `${back('Cancel', 'go', ['home'])}<h2>Which folder?</h2>${S.err ? `<div class="warn"><span>${esc(S.err)}</span></div>` : ''}
+  places: () => `${back('Cancel', 'go', ['home'])}<h2>Which folder?</h2>${S.err ? `<div class="warn"><p>${esc(S.err)}</p></div>` : ''}
     ${S.d.map((p) => button('plain', esc(p.name), 'chosen', p)).join('')}${button('plain', 'Another folder…', 'pick')}${button('link', 'Look for things to add for me', 'find')}`,
 
   level: () => {
@@ -393,7 +397,7 @@ const SCREENS = {
     const first = r.phase < 2;
     const whom = r.level === 'family' ? 'for the whole family' : `for ${onlyUs().replace('Only me', 'only you').replace('Only ', 'only ')}`;
     let h = `${back('Not now', 'go', ['home'])}<h2>${r.add ? `${items(r.add)} from ${esc(r.name)} will be added, ${whom}.` : `Nothing new to add from ${esc(r.name)}.`}</h2>
-      <div class="note"><span>${seen(r.level)} ${first ? 'Nothing has been sent yet.' : 'Nothing more is sent until you say so.'}</span></div><div class="rep">
+      <div class="note"><p>${seen(r.level)} ${first ? 'Nothing has been sent yet.' : 'Nothing more is sent until you say so.'}</p></div><div class="rep">
       <section><div class="num">${num(r.already)}</div><h3>Already safe</h3><p class="d">${r.already ? `These are in the archive already${r.by ? ` (some were added by ${esc(r.by)})` : ''}. They will not be sent again.` : 'Nothing yet.'}</p></section>
       <section class="add"><div class="num">${num(r.add)}</div><h3>Will be added</h3><p class="d">${r.add ? `${size(r.add_bytes)} · ${howLong(r)}, in the background.${r.changed ? ` ${r.changed === r.add ? (r.add === 1 ? 'This is a newer version of a file that is' : 'These are newer versions of files that are') : `${num(r.changed)} of them ${r.changed === 1 ? 'is a newer version of a file that is' : 'are newer versions of files that are'}`} safe already. The earlier ${r.changed === 1 ? 'version is' : 'versions are'} kept too.` : ''}` : 'Nothing is waiting to be sent.'}${r.queued ? ` ${items(r.queued)} on the way now.` : ''}</p>`;
     if (r.add)
@@ -479,7 +483,7 @@ const SCREENS = {
       ${viewer('f', S.d)}
       <p class="soft small">${esc([x.name, x.dir.replaceAll('/', ' › '), x.day, size(x.size), `${num(a.at + 1)} of ${num(g.total)}`].filter(Boolean).join(' · '))}</p>
       <div class="row">${button('plain mid', '‹ Previous', 'swap', to(a.at - 1), a.at ? '' : 'disabled')}${button('plain mid', 'Next ›', 'swap', to(a.at + 1), a.at + 1 < g.total ? '' : 'disabled')}</div>
-      ${x.tick === 'safe' ? '<div class="note"><span>This one is already safe.</span></div>' : button('big', x.tick === 'held' ? 'Put this one back' : 'Hold this one back', 'lookhold', { id: a.id, file: x.id, held: x.tick === 'held' })}
+      ${x.tick === 'safe' ? '<div class="note"><p>This one is already safe.</p></div>' : button('big', x.tick === 'held' ? 'Put this one back' : 'Hold this one back', 'lookhold', { id: a.id, file: x.id, held: x.tick === 'held' })}
       ${button('link', 'Open it in its usual program', 'openfile', { file: x.id })}`;
   },
 
@@ -489,7 +493,7 @@ const SCREENS = {
     const s = S.st.sending;
     return `<div class="grow"></div><h2>${p ? `Sending ${num(Math.min(p.done + 1, p.total))} of ${num(p.total)}` : 'Getting ready to send'}</h2>${bar(p?.done, p?.total)}
       ${banners()}<p class="soft">${s ? left(s) : 'You can close this window. It will carry on by itself.'}</p><div class="grow"></div>
-      ${S.sure?.what === 'stopsend' ? `<div class="note"><span><b>Stop?</b> What has gone already stays in the archive. The rest waits until you say yes again.</span><span class="row">${button('mini', 'No, carry on', 'unsure')}${button('mini', 'Yes, stop', 'stopsend')}</span></div>` : button('link', 'Stop, that was a mistake', 'sure', { what: 'stopsend' })}${button('plain mid', 'Back to my folders', 'go', ['home'])}`;
+      ${S.sure?.what === 'stopsend' ? `<div class="note"><p><b>Stop?</b> What has gone already stays in the archive. The rest waits until you say yes again.</p><span class="row">${button('mini', 'No, carry on', 'unsure')}${button('mini', 'Yes, stop', 'stopsend')}</span></div>` : button('link', 'Stop, that was a mistake', 'sure', { what: 'stopsend' })}${button('plain mid', 'Back to my folders', 'go', ['home'])}`;
   },
 
   done: () => `<div class="grow"></div><div class="check" aria-hidden="true">✓</div><h2 class="mid">${items(S.a.n)} ${is(S.a.n)} safe in the family archive</h2>
@@ -500,7 +504,7 @@ const SCREENS = {
   back: () => {
     const d = S.d;
     let h = `${back('Back', 'go', ['home'])}<h2>Get something back</h2>${cannot()}`;
-    if (S.picks.length) h += `<div class="note"><span>${S.picks.length === 1 ? '1 thing' : `${S.picks.length} things`} chosen to get back.</span>${button('mini', 'Continue', 'go', ['bwhere'])}</div>`;
+    if (S.picks.length) h += `<div class="note"><p>${S.picks.length === 1 ? '1 thing' : `${S.picks.length} things`} chosen to get back.</p>${button('mini', 'Continue', 'go', ['bwhere'])}</div>`;
     if (!d.folders.length) return `${h}<p class="soft">Nothing is in the archive yet. Once you have added something, you can get it back here.</p>`;
     h += `<label for="q">What are you looking for?</label><input class="search" id="q" type="search" autocomplete="off" placeholder="A word from the name, a folder or a year" value="${esc(S.q)}"><div id="results"></div>`;
     if (d.missing) h += `<div class="card"><span class="txt"><b>Missing from this computer</b><span class="soft small"> · ${items(d.missing)} safe, but no longer here</span></span>${button('mini', 'See them', 'go', ['bmissing'])}</div>`;
@@ -514,7 +518,7 @@ const SCREENS = {
     <p class="soft">These are safe in the family archive but are no longer where the app found them. If you deleted them on purpose, there is nothing to do.</p>${cannot()}
     ${S.d.slice(0, 50).map((x) => `<div class="card">${x.whole ? '<span class="fold" aria-hidden="true"></span>' : `<span class="kb">${esc(x.badge || 'FILE')}</span>`}<span class="txt"><b>${esc(x.label)}</b><span class="soft small"> · ${x.whole ? `${items(x.n)} · ` : ''}was in ${esc(x.where)}</span></span>${button('mini', 'Get back', 'pickup', x.pick)}</div>`).join('')}
     ${S.d.length > 50 ? `<p class="soft small">And ${num(S.d.length - 50)} more. Search by name to find a particular one.</p>` : ''}
-    ${S.d.length ? `<div class="grow"></div>${button('big', `Get all ${num(S.d.reduce((n, x) => n + x.n, 0))} back`, 'pickall')}` : '<div class="note"><span>Nothing is missing. Everything in the archive is also on this computer.</span></div>'}`,
+    ${S.d.length ? `<div class="grow"></div>${button('big', `Get all ${num(S.d.reduce((n, x) => n + x.n, 0))} back`, 'pickall')}` : '<div class="note"><p>Nothing is missing. Everything in the archive is also on this computer.</p></div>'}`,
 
   bfolder: () => {
     const d = S.d;
@@ -545,11 +549,11 @@ const SCREENS = {
     const { x } = S.d;
     let h = `${back('Back', 'go', S.a.back || ['back'])}${cannot()}${viewer('o', S.d)}
       <p><b>${esc(x.name)}</b><br><span class="soft small">${esc([x.where, x.day, size(x.size), x.missing ? 'not on this computer' : 'still on this computer'].join(' · '))}</span></p>`;
-    if (S.sure) return `${h}<div class="note"><span><b>Ask for this to be removed from the archive?</b><br>${org()} will be asked. The file on this computer is not touched. If someone else added the same file, theirs stays.</span></div>
+    if (S.sure) return `${h}<div class="note"><p><b>Ask for this to be removed from the archive?</b><br>${org()} will be asked. The file on this computer is not touched. If someone else added the same file, theirs stays.</p></div>
       <div class="row">${button('plain mid', 'Keep it', 'unsure')}${button('plain mid', 'Ask to remove', 'remove', x.id)}</div>`;
     h += button('big', x.missing ? 'Get this back' : 'Get a copy', 'pickup', { sid: x.id });
     if (x.versions.length) h += `<h3 class="sec">Earlier versions</h3>${x.versions.map((v) => `<div class="card"><span class="txt">As it was on <b>${esc(v.day)}</b></span>${button('mini', 'Get this version', 'pickup', { sid: v.sid, version: true })}</div>`).join('')}`;
-    return h + (x.asked ? `<div class="note"><span>You have asked for this to be removed. It stays here until ${org()} has decided.</span></div>` : button('link', 'Ask for this to be removed from the archive', 'sure', 'remove'));
+    return h + (x.asked ? `<div class="note"><p>You have asked for this to be removed. It stays here until ${org()} has decided.</p></div>` : button('link', 'Ask for this to be removed from the archive', 'sure', 'remove'));
   },
 
   bwhere: () => {
@@ -562,7 +566,7 @@ const SCREENS = {
     const main = orig > 0 && p.no_place <= orig;
     const dead = S.st.state === 'disconnected' ? 'disabled' : '';
     h += `<h2>Where should ${one ? 'it' : 'they'} go?</h2>${cannot()}${p.labels.map((l, i) => `<div class="card"><span class="txt"><b>${esc(l.label)}</b><span class="soft small"> · ${l.version ? 'earlier version' : items(l.n)}</span></span>${button('mini', 'Remove from this list', 'drop', i, `aria-label="Take ${esc(l.label)} off the list"`)}</div>`).join('')}`;
-    if (!orig && p.there) h += `<div class="note"><span><b>${one ? 'This is' : 'These are'} still on this computer,</b> where ${was} when the app sent ${it}. You can have a separate copy if you want one.</span></div>`;
+    if (!orig && p.there) h += `<div class="note"><p><b>${one ? 'This is' : 'These are'} still on this computer,</b> where ${was} when the app sent ${it}. You can have a separate copy if you want one.</p></div>`;
     if (p.no_place) h += `<p class="soft">${p.no_place === p.n ? (one ? 'It' : 'They') : items(p.no_place)} cannot go back where ${p.no_place === 1 ? 'it was' : 'they were'}, because ${p.cloud ? 'that folder belongs to iCloud, and copies put there would go to the phone as well' : p.drive ? 'that drive is not connected' : 'it was on a different computer'}.</p>`;
     let o = '';
     if (orig) {
@@ -573,7 +577,7 @@ const SCREENS = {
     }
     const d = button(main ? 'plain' : 'big', `Put ${p.there && !orig ? 'a copy' : it} in a new folder on the desktop<small>Called "${esc(p.desk)}"</small>`, 'fetch', false, p.room_desk ? dead : 'disabled');
     h += main ? o + d : d + o;
-    return `${h}<p class="soft small">Needs about ${size(p.bytes)}. This computer has ${size(p.free)} free.</p>${p.room_desk ? '' : '<div class="warn"><span><b>There is not enough room on this computer.</b> Make some room, or choose less.</span></div>'}`;
+    return `${h}<p class="soft small">Needs about ${size(p.bytes)}. This computer has ${size(p.free)} free.</p>${p.room_desk ? '' : '<div class="warn"><p><b>There is not enough room on this computer.</b> Make some room, or choose less.</p></div>'}`;
   },
 
   getting: () => {
@@ -590,7 +594,7 @@ const SCREENS = {
     if (g.versions) t.push(`${g.versions === 1 ? 'The earlier version is' : 'The earlier versions are'} beside the newer one, with the date in the name.`);
     if (g.desk) t.push(`${g.back || g.versions ? items(g.desk) : g.n === 1 ? 'It' : 'They'} ${is(g.desk)} in "${esc(g.name)}" on the desktop.`);
     return `<div class="grow"></div>${g.n ? '<div class="check" aria-hidden="true">✓</div>' : ''}<h2 class="mid">${items(g.n || 0)} ${is(g.n)} back</h2><p class="soft mid">${t.join(' ')} Still safe in the family archive as well.</p>
-      ${g.failed ? `<div class="warn"><span><b>${items(g.failed)} could not be brought back:</b> ${esc(g.names.join(', '))}. Tell ${org()}.</span></div>` : ''}<div class="grow"></div>${button('big', 'Open the folder', 'openplace')}${button('plain mid', 'Done', 'go', ['home'])}`;
+      ${g.failed ? `<div class="warn"><p><b>${items(g.failed)} could not be brought back:</b> ${esc(g.names.join(', '))}. Tell ${org()}.</p></div>` : ''}<div class="grow"></div>${button('big', 'Open the folder', 'openplace')}${button('plain mid', 'Done', 'go', ['home'])}`;
   },
 
   newpc: () => {
@@ -621,7 +625,7 @@ function folderCard(f, st) {
     const sure = S.sure?.id === id && S.sure.what;
     if (sure === 'stop') h += `<div class="acts"><div class="note">Stop watching ${esc(f.name)}? Everything already safe stays in the archive. Nothing on this computer changes.</div>${button('mini', 'Keep watching', 'unsure')}${button('mini', 'Stop watching', 'stop', id)}</div>`;
     else if (sure === 'open') h += `<div class="acts"><div class="note">Keep ${esc(f.name)} for the whole family? Taking it back later is a request to ${org()}.</div>${button('mini', 'Keep it personal', 'unsure')}${button('mini', 'Share with the whole family', 'openup', id)}</div>`;
-    else if (sure === 'auto') h += `<div class="acts"><div class="note"><span>From now on, new files in ${esc(f.name)} would be added to the family archive <b>without asking you first</b>. You get a short summary each week.</span></div>${button('mini', 'No, keep asking me', 'unsure')}${button('mini', 'Yes, add without asking', 'auto', [id, true])}</div>`;
+    else if (sure === 'auto') h += `<div class="acts"><div class="note"><p>From now on, new files in ${esc(f.name)} would be added to the family archive <b>without asking you first</b>. You get a short summary each week.</p></div>${button('mini', 'No, keep asking me', 'unsure')}${button('mini', 'Yes, add without asking', 'auto', [id, true])}</div>`;
     else {
       const also = [f.held && `${num(f.held)} held back by you`, f.skipped && `${num(f.skipped)} skipped by the app`].filter(Boolean).join(' · ');
       h += `<div class="acts">${ready && !f.pending ? button('mini', 'See the report', 'go', ['report', { id }]) : ''}${ready ? button('mini', 'What the app skips', 'go', ['rules', { id }]) : ''}
@@ -634,12 +638,12 @@ function folderCard(f, st) {
 
 /** Asking for more than one thing to be removed. */
 const asking = (n, what) => (S.sure?.what === 'removeall'
-  ? `<div class="note"><span><b>Ask for ${n} to be removed from the archive?</b><br>${org()} will be asked. The files on this computer are not touched. If someone else added the same files, theirs stay.</span><span class="row">${button('mini', 'Keep them', 'unsure')}${button('mini', 'Ask to remove them', 'removeall', what)}</span></div>`
+  ? `<div class="note"><p><b>Ask for ${n} to be removed from the archive?</b><br>${org()} will be asked. The files on this computer are not touched. If someone else added the same files, theirs stay.</p><span class="row">${button('mini', 'Keep them', 'unsure')}${button('mini', 'Ask to remove them', 'removeall', what)}</span></div>`
   : button('link', 'Ask for all of these to be removed from the archive', 'sure', { what: 'removeall' }));
 
 function cannot() {
-  if (S.st.state === 'disconnected') return `<div class="warn"><span><b>This computer is no longer connected to the family archive.</b> Your things are still safe. Ask ${org()} for a new invitation.</span></div>`;
-  if (S.st.banners.some((b) => b.id === 'offline')) return `<div class="warn"><span><b>Can't reach the family archive right now.</b> Nothing is lost. You can still choose what you want, and it will come back as soon as the archive can be reached.</span></div>`;
+  if (S.st.state === 'disconnected') return `<div class="warn"><p><b>This computer is no longer connected to the family archive.</b> Your things are still safe. Ask ${org()} for a new invitation.</p></div>`;
+  if (S.st.banners.some((b) => b.id === 'offline')) return `<div class="warn"><p><b>Can't reach the family archive right now.</b> Nothing is lost. You can still choose what you want, and it will come back as soon as the archive can be reached.</p></div>`;
   return '';
 }
 const backCard = (c, id, to, label = `The folder "${c.title}"`) =>
@@ -659,9 +663,11 @@ async function search() {
   if (S.q.trim().length < 2) { el.innerHTML = ''; return; }
   const r = await engine.call('back_search', { q: S.q });
   if (mine !== asked || !$('results')) return;
-  $('results').innerHTML = r.total
+  const box = $('results');
+  setTimeout(() => audible(box));
+  box.innerHTML = r.total
     ? `<p class="soft small">${items(r.total)} found${r.gone_first ? ', the ones missing from this computer first' : ''}.</p>${r.items.map((x) => backRow(x, ['back', {}])).join('')}${r.total > r.items.length ? `<p class="soft small">Showing ${r.items.length}. Add another word, such as a year, to narrow it down.</p>` : ''}`
-    : `<div class="note"><span><b>Nothing in the archive matches "${esc(S.q.trim())}".</b> Try one word, or part of a word. Things the app skipped, and folders it never watched, were not sent.</span></div>`;
+    : `<div class="note"><p><b>Nothing in the archive matches "${esc(S.q.trim())}".</b> Try one word, or part of a word. Things the app skipped, and folders it never watched, were not sent.</p></div>`;
 }
 
 // ------------------------------------------------------------ what buttons do
@@ -698,7 +704,7 @@ const DO = {
   whose(next) { return two() ? go('whose', { next }) : DO.person([0, next]); },
   person([i, next]) { S.err = null; S.who = i; S.st = S.all[i]; if (next === 'which') S.cameFrom = S.screen; return go(next); },
   phoneback() { return S.cameFrom === 'findings' ? go('findings') : home(); },
-  whosehelp() { S.err = null; return go('tell'); },
+  whosehelp() { S.err = null; return two() ? go('whose', { next: 'tell' }) : go('tell'); },
   async tell(_, form) {
     const words = form.elements.words.value;
     try { await engine.call('tell', { words }); S.err = null; return go('told'); } catch (e) { S.err = `That could not be sent. ${e} You can also call ${S.st.organiser}.`; S.a = { words }; render(); }
@@ -804,6 +810,14 @@ async function held(text) { say(text, text.startsWith('Held back')); await refre
 
 // ------------------------------------------------------------ drawing
 
+/** On Linux, screen readers are told nothing of a <span> that is laid out as a
+ *  block. Calling it a paragraph makes it heard. */
+function audible(root) {
+  root.querySelectorAll('span:not([role]):not([aria-hidden])').forEach((e) => {
+    if (e.textContent && !e.closest('button, label') && getComputedStyle(e).display !== 'inline') e.setAttribute('role', 'paragraph');
+  });
+}
+
 function render() {
   const app = $('app');
   const f = document.activeElement;
@@ -811,6 +825,7 @@ function render() {
   const pos = f?.selectionStart;
   const typed = f?.closest?.('.find') && f.value;
   app.innerHTML = SCREENS[S.screen]();
+  audible(app);
   app.querySelectorAll('[data-some]').forEach((e) => { e.indeterminate = true; });
   if (key) {
     const n = [...app.querySelectorAll('button,input')].find((e) => [e.id, e.dataset.do, e.dataset.a].join('|') === key);

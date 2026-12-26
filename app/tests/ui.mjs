@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import { deflateSync, crc32 } from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -50,6 +51,7 @@ function put(file, body, day = '2020-06-14') {
   fs.utimesSync(file, t, t);
 }
 const admin = (...a) => execFileSync(bin('reliquary'), ['--data', data, ...a], { encoding: 'utf8' });
+const news = (said) => new DatabaseSync(path.join(data, 'catalogue.sqlite'), { readOnly: true }).prepare('SELECT text FROM news WHERE instr(text, ?)').get(said).text.split('\n')[0];
 const invite = (...a) => admin('invite', ...a).match(/https?:\S+\/join\/[\w-]+/)[0];
 async function up(url) {
   for (let i = 0; i < 600; i++) {
@@ -407,6 +409,16 @@ try {
   await m.b("Maria's");
   await m.page.locator('.card', { hasText: 'My papers' }).waitFor();
   await m.b('‹ Back');
+  // the app was used for José last, but it is Maria who asks for help
+  await m.b('Help');
+  await m.b('Tell Mike something is wrong');
+  await m.h('Who is asking?');
+  await m.b('Maria');
+  await m.page.fill('#words', 'Two of us now');
+  await m.b('Send to Mike');
+  await m.h('Mike has been told');
+  await m.b('Done');
+  assert.equal(news('Two of us now'), 'Maria says something is wrong');
 
   // more, stop watching
   await m.b('More about My papers');

@@ -17,7 +17,7 @@ sed -i "s/127.0.0.1:8460/127.0.0.1:$port/; s/keep_free_gb = 50/keep_free_gb = 0/
 cp "$tmp"/forged/* "$data/app/"
 r serve 2>/dev/null & pids+=($!)
 sleep 1
-code=$(r invite Maria | grep -o '/join/[0-9a-f]*' | head -1 | cut -d/ -f3)
+code=$(r invite Maria | grep -o '/join/[a-z-]*' | head -1 | cut -d/ -f3)
 mkdir -p "$tmp/home/Pictures"
 img="$tmp/home/Family archive setup ($code at 127.0.0.1=$port).AppImage"
 cp "$tmp/old/Reliquary.AppImage" "$img"; chmod +x "$img"

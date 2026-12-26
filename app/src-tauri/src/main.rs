@@ -20,6 +20,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_notification::NotificationExt as _;
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_opener::OpenerExt as _;
 
 type Eng = Arc<Hub>;
@@ -40,7 +41,48 @@ async fn call(e: State<'_, Eng>, what: String, args: Value) -> Result<Value, Str
 
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<PathBuf> {
-    tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Choose a folder").blocking_pick_folder()?.into_path().ok()).await.ok()?
+    tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Choose a folder").set_directory(dirs::home_dir().unwrap_or_default()).blocking_pick_folder()?.into_path().ok()).await.ok()?
+}
+
+/// The surroundings a program outside the AppImage should have: without the
+/// libraries and settings that the AppImage brought for itself. With them, an
+/// office program or a viewer started from here can fail in odd ways.
+#[cfg(target_os = "linux")]
+fn outside(c: &mut std::process::Command) -> &mut std::process::Command {
+    let Some(dir) = std::env::var_os("APPDIR").map(|d| d.to_string_lossy().trim_end_matches('/').to_string()).filter(|d| !d.is_empty()) else { return c };
+    for (k, v) in std::env::vars_os() {
+        let v = v.to_string_lossy();
+        if v.contains(&dir) {
+            let kept: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(&dir)).collect();
+            if kept.is_empty() {
+                c.env_remove(&k);
+            } else {
+                c.env(&k, kept.join(":"));
+            }
+        }
+    }
+    for k in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "PYTHONDONTWRITEBYTECODE", "GDK_BACKEND"] {
+        c.env_remove(k);
+    }
+    // and not standing inside it either
+    c.current_dir(dirs::home_dir().unwrap_or_else(|| "/".into())).env_remove("PWD")
+}
+
+fn open_with_usual(app: &AppHandle, what: &str) -> Result<(), String> {
+    let failed = |_| "It could not be opened.".to_string();
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        let mut p = outside(std::process::Command::new("xdg-open").arg(what)).spawn().map_err(failed)?;
+        std::thread::spawn(move || p.wait());
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    if what.contains("://") {
+        app.opener().open_url(what, None::<&str>).map_err(|_| failed(std::io::Error::other("")))
+    } else {
+        app.opener().open_path(what, None::<&str>).map_err(|_| failed(std::io::Error::other("")))
+    }
 }
 
 /// Open a watched file in its usual program, or the place things were put
@@ -48,7 +90,7 @@ async fn pick_folder(app: AppHandle) -> Option<PathBuf> {
 #[tauri::command]
 async fn open_item(app: AppHandle, e: State<'_, Eng>, args: Value) -> Result<(), String> {
     let p: PathBuf = serde_json::from_value(e.call("open", args)?).map_err(|_| "Nothing to open.".to_string())?;
-    app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|_| "It could not be opened.".into())
+    open_with_usual(&app, &p.to_string_lossy())
 }
 
 /// Pages of others that the phone set-up leads to. The window names one of
@@ -61,7 +103,7 @@ async fn open_page(app: AppHandle, which: String) -> Result<(), String> {
         "takeout" => "https://takeout.google.com/settings/takeout/custom/photos",
         _ => return Err("Nothing to open.".into()),
     };
-    app.opener().open_url(at, None::<&str>).map_err(|_| "It could not be opened.".into())
+    open_with_usual(&app, at)
 }
 
 /// Away with the window, after it has said that the app keeps working.
@@ -337,10 +379,7 @@ fn move_in() {
     if let Some((url, code)) = invitation(&[]).and_then(|t| net::parse_invite(&t)) {
         c.arg(format!("{url}/join/{code}"));
     }
-    for v in ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH", "GDK_PIXBUF_MODULE_FILE", "GTK_PATH", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR"] {
-        c.env_remove(v);
-    }
-    if c.spawn().is_ok() {
+    if outside(&mut c).spawn().is_ok() {
         std::process::exit(0);
     }
 }

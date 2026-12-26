@@ -223,7 +223,13 @@ pub fn yes(data: &Path, id: i64) -> Result<String> {
         _ => {
             let mut n = 0;
             for i in &list {
-                n += tx.execute("UPDATE sightings SET removed=?2 WHERE id=?1 AND removed IS NULL", params![i, id])?;
+                // A folder that came back on a new computer is the same folder there.
+                // What goes from it goes from all of this person's computers, or
+                // nothing would be gone. A copy in another folder of theirs stays.
+                n += (tx.execute(
+                    "UPDATE sightings SET removed=?2 WHERE removed IS NULL AND (person,folder,path,hash)=(SELECT person,folder,path,hash FROM sightings WHERE id=?1)",
+                    params![i, id],
+                )? > 0) as u64;
                 tx.execute(
                     "INSERT INTO purges SELECT hash,?2 FROM sightings WHERE id=?1 ON CONFLICT(hash) DO UPDATE SET after=max(after,?2)",
                     params![i, t + cfg.undo_days * DAY],
@@ -232,7 +238,7 @@ pub fn yes(data: &Path, id: i64) -> Result<String> {
             tx.execute("UPDATE persons SET removals=removals+1 WHERE id=?1", [person])?;
             format!(
                 "Removed {}. The content is deleted on {}, except what someone else added too.\nTo bring it back before then: reliquary undo {id}\n",
-                items(n as u64),
+                items(n),
                 when(t + cfg.undo_days * DAY)
             )
         }
@@ -273,7 +279,10 @@ pub fn undo(data: &Path, id: i64) -> Result<String> {
         let held: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sightings s JOIN blobs b ON b.hash=s.hash WHERE s.id=?1 AND b.state='ok')", [i], |r| r.get(0))?;
         if held {
-            back += tx.execute("UPDATE sightings SET removed=NULL WHERE id=?1 AND removed=?2", params![i, id])?;
+            back += (tx.execute(
+                "UPDATE sightings SET removed=NULL WHERE removed=?2 AND (person,folder,path,hash)=(SELECT person,folder,path,hash FROM sightings WHERE id=?1)",
+                params![i, id],
+            )? > 0) as u64;
         } else {
             gone += 1;
         }
@@ -282,7 +291,7 @@ pub fn undo(data: &Path, id: i64) -> Result<String> {
     tx.execute("UPDATE persons SET removals=removals+1 WHERE id=?1", [person])?;
     tx.execute("UPDATE requests SET state='undone', decided=?2 WHERE id=?1", params![id, now()])?;
     tx.commit()?;
-    let mut s = format!("Brought back {}.\n", items(back as u64));
+    let mut s = format!("Brought back {}.\n", items(back));
     if gone > 0 {
         let _ = writeln!(s, "{} had already been deleted for good.", items(gone));
     }

@@ -475,7 +475,10 @@ fn a_new_computer_gets_everything_back_once_confirmed() {
     old.mine_is(6);
     std::thread::sleep(Duration::from_millis(1200));
     old.off();
-    let new = h.pc("Maria new");
+    let mut new = h.pc("Maria new");
+    // what comes back is safe at once, though new files wait their usual three minutes
+    new.off();
+    new.on_with(Tuning { settle: 180, ..quick() });
     new.ok("join", json!({"link": h.invite("Maria", true)}));
     let s = new.wait("the wait", |s| s["state"] == "waiting");
     assert_eq!(s["tray"]["text"], "Waiting for Mike to confirm this computer.");
@@ -489,6 +492,19 @@ fn a_new_computer_gets_everything_back_once_confirmed() {
     new.wait("everything", |s| s["got"]["done"] == true && s["folders"].as_array().unwrap().len() == 2);
     assert_eq!(fs::read(new.root.join("Pictures/Trip/3.jpg")).unwrap(), b"trip 3");
     assert_eq!(fs::read(new.root.join("Documents/will.pdf")).unwrap(), b"will");
+    // at no moment is it said that everything is safe while it is not
+    let s = new.wait("them to be known as safe", |s| {
+        let safe: u64 = s["folders"].as_array().unwrap().iter().map(|f| f["already"].as_u64().unwrap()).sum();
+        assert!(safe == 6 || s["tray"]["text"] != "Everything is safe.", "{s}");
+        safe == 6
+    });
+    assert_eq!(s["tray"]["text"], "Everything is safe.");
+    new.write("Pictures/just now.jpg", b"perhaps still being written");
+    let s = new.wait("a new file", |s| s["tray"]["text"] != "Everything is safe.");
+    assert_eq!(s["tray"]["text"], "Looking at 1 new item. The rest is safe.");
+    fs::remove_file(new.root.join("Pictures/just now.jpg")).unwrap();
+    new.off();
+    new.on();
     // the folder held back on the old computer is held back here as well
     new.write("Pictures/Secret/s2.jpg", b"another secret");
     new.folder(&p, "the secret to be held", |f| f["held"] == 1 && f["pending"] == 0 && f["checking"] == 0);
@@ -524,6 +540,56 @@ fn asking_for_removal() {
     db::open(&h.data).unwrap().execute("UPDATE purges SET after=0", []).unwrap();
     jobs::daily(&h.app).unwrap();
     assert!(!h.app.store.blob(&reliquary_common::hash_bytes(b"oops")).exists());
+}
+
+/// Her folder is on two computers, as after moving to a new one. What she asks to
+/// have removed is then gone from both, and not merely from the one she asked on.
+#[test]
+fn removal_covers_all_of_a_persons_computers() {
+    let h = Home::new();
+    let old = h.joined("Maria");
+    old.write("Pictures/oops.jpg", b"oops");
+    old.write("Pictures/fine.jpg", b"fine");
+    old.write("Documents/copy of fine.jpg", b"fine");
+    let id = old.add("Pictures", "family");
+    old.agree(&id);
+    let docs = old.add("Documents", "personal");
+    old.agree(&docs);
+    old.mine_is(3);
+    let new = h.pc("Maria new");
+    new.ok("join", json!({"link": h.invite("Maria", true)}));
+    new.wait("the wait", |s| s["state"] == "waiting");
+    admin::yes(&h.data, 1).unwrap();
+    new.wait("to be welcomed back", |s| s["returning"] == true);
+    new.ok("put_all_back", json!({}));
+    new.folder(&id, "both on the new one", |f| f["already"] == 2);
+    let c = db::open(&h.data).unwrap();
+    let left = |w: &str| c.query_row(&format!("SELECT COUNT(*) FROM sightings WHERE removed IS NULL AND {w}"), [], |r| r.get::<_, i64>(0)).unwrap();
+    let t = Instant::now();
+    while left("path='oops.jpg'") < 2 {
+        assert!(t.elapsed() < Duration::from_secs(20), "the new computer never said what it has");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // the whole folder, asked on the old computer
+    assert_eq!(old.ok("ask_remove", json!({"id": id, "sel": {}})), 2);
+    let t = Instant::now();
+    while !admin::todo(&h.data).unwrap().contains("2 items") {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(admin::yes(&h.data, 2).unwrap().starts_with("Removed 2 items."));
+    assert_eq!((left("path='oops.jpg'"), left("path='fine.jpg'")), (0, 0));
+    assert!(left("path='copy of fine.jpg'") > 0, "a copy in another folder of hers stays");
+    // neither computer puts it in again
+    for pc in [&old, &new] {
+        pc.mine_is(1);
+        pc.folder(&id, "it to be held back", |f| f["held"].as_u64() >= Some(1) && f["pending"] == 0 && f["checking"] == 0);
+        assert!(pc.root.join("Pictures/oops.jpg").exists());
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(left("path='oops.jpg'"), 0);
+    assert!(admin::undo(&h.data, 2).unwrap().starts_with("Brought back 2 items."));
+    assert_eq!(left("path='oops.jpg'"), 2);
 }
 
 /// The regular word with the server carries a list of open requests. One that
