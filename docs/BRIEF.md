@@ -78,7 +78,17 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 
 - **Files that are not photos or videos** (owner, 2026-12-24): "Do what you can to improve the workflow for those types of files." What was done is in `docs/CLIENT.md`, mainly under "Looking inside a very large folder".
 
+- **Usability review** (owner, 2026-12-25): asked for a review "from the perspective of a non-technical user", focused on usability and gaps, with "don't worry about implementation yet". The findings are in `docs/REVIEW-usability.md`. The owner's answers to its four questions:
+  - Two people on one Windows account: "allow having two reliquary users per windows account, if it can be done without complicating the default workflow of 1-to-1."
+  - A language other than English: "no".
+  - Who helps when the owner is unavailable: "nobody for now, keep this as an open question to address later."
+  - "The whole family can see them now", while there is nowhere to look: "change the words for now".
+
 ## Built
 
 - On 2026-12-24 the owner said "build everything". The app and its server were built purpose-made, in this repository, on that instruction. This settled the earlier question of Immich or a purpose-built app for collection; Immich and presentation stay set aside.
 - What is built, what is not yet proven and what the owner still has to decide are at the end of `docs/CLIENT.md`.
+
+## Still open
+
+- **A second organiser.** Today only the owner can confirm computers and answer requests. The owner wants this kept open and addressed later.

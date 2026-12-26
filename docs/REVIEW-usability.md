@@ -1,6 +1,6 @@
 # Usability review: Reliquary as a relative meets it
 
-- **Date:** 2026-12-25. **Status:** findings and proposals, nothing built yet. For the owner to choose from.
+- **Date:** 2026-12-25. **Status:** findings and proposals, nothing built yet. The owner has answered the four questions (section F); the proposals themselves are still for the owner to choose from.
 - **How it was done:** every screen of the built app was looked at as pictures (wide and narrow window), in the order a relative meets them, starting from the invitation message. Each finding below was checked against the app as built.
 - **Who it was read as:** someone like the owner's dad: uses a Windows computer and an iPhone, reads messages on the phone, does not know what a tray icon or a folder path is.
 
@@ -16,7 +16,7 @@
 
 | # | What happens today | Proposal |
 |---|---|---|
-| B1 | After sending, the app says "The whole family can see them now". Nobody can: there is no place to look at what others shared. The first question a relative will ask is "so where do I see them?" | Either build a simple way to look (see the brief: it was part of the first win), or until then say "These are kept for the whole family" and nothing about seeing. |
+| B1 | After sending, the app says "The whole family can see them now". Nobody can: there is no place to look at what others shared. The first question a relative will ask is "so where do I see them?" | **Decided: change the words for now.** Say "These are kept for the whole family" and nothing about seeing, until there is a place to look. |
 | B2 | "Safe at home" is the central phrase. To a relative, "home" is their own house, so it reads as "safe on my computer". | Say whose home, or avoid the word: "safe in the family archive" or "safe at Mike's house". |
 | B3 | The thing has three names: "Reliquary" (window, tray, notices, Start menu), "Family archive" (headings) and "home". A notice titled "Reliquary" may not be recognised. | One name everywhere. Let the organiser choose it at set-up, for example "The Morgan family archive", and use "Reliquary" only as small print. |
 | B4 | That the organiser can always see "Only me and Mike" folders is said once, on a screen that people who use the search never visit. | Repeat one short line under the list of found collections. |
@@ -53,12 +53,31 @@
 | E4 | In "Get something back", the button that removes a thing from the list is called "Take off". | "Remove from this list". |
 | E5 | Nothing says how to stop altogether, or what happens to a person's things if they remove the app. | A help entry: "If you want to stop". |
 
-## F. Questions only the owner can answer
+## F. The owner's answers (2026-12-25)
 
-1. **Does any couple share one Windows account?** The app is one person per account, so both people's things would be filed under one name.
-2. **Does anyone need a language other than English?** Every word is English today.
-3. **Who helps when you are not available?** There is one organiser. A second person who can confirm computers and answer requests may be worth having.
-4. **Would you rather have B1 solved by building a simple way to look, or by changing the words for now?**
+| Question | Answer | What follows |
+|---|---|---|
+| Does any couple share one Windows account? | Allow two people per account, if the usual one-person case is not made harder. | See G. |
+| A language other than English? | No. | English only. |
+| Who helps when the owner is unavailable? | Nobody for now. Keep it open. | Listed under "Still open" in the brief. |
+| B1: build a way to look, or change the words? | Change the words for now. | "The whole family can see them" becomes "kept for the whole family" everywhere, until there is a place to look. The choice itself keeps its name, "The whole family". |
+
+## G. Two people on one Windows account (proposal)
+
+The rule: **a person who is alone on a computer never sees any of this.** No "who are you?" question, no names on the main screen, nothing new in the first run.
+
+| Moment | What the people see |
+|---|---|
+| The second person is invited | The organiser invites them like anyone else. They open their invitation on the shared computer. |
+| The app is already set up for someone | Instead of an error: "This computer already keeps Maria's things. Does José use this computer too?" with **Yes, add José** and **No, this is a mistake**. |
+| From then on, adding a folder | One more question, asked first: "Whose is this?" with the two names. Each folder belongs to one of them. The search asks the same for each collection it finds. |
+| The main screen | The same list, under a heading for each name. The state line at the top covers both. |
+| Who sees it | "Only me and Mike" becomes "Only José and Mike". |
+| Getting something back | Both people's things, under their names. |
+
+- **No switching and no password between the two.** They share one Windows account, so each can already open the other's files. The app says so once, when the second person is added: "Anyone who uses this computer can see both Maria's and José's things here." Asking for a password would promise a privacy the computer does not give.
+- **For the organiser** nothing changes: two people, each with this computer listed.
+- **Not proposed:** a folder that belongs to both at once (they pick one name).
 
 ## What already works well, and should be kept
 
