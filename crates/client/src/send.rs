@@ -56,6 +56,17 @@ pub fn accept(c: &mut Connection, id: &str, as_of: i64, automatic: bool) -> Resu
     Ok(n as u64)
 }
 
+/// "Stop, that was a mistake." What has not gone yet waits for a new yes. A
+/// folder that adds by itself asks first from now on, or it would start again.
+pub fn stop(c: &mut Connection, id: &str) -> Result<u64> {
+    let tx = c.transaction()?;
+    let n = tx.execute("UPDATE files SET state=5,agreed=0,since=?2 WHERE folder=?1 AND state=7", params![id, now()])?;
+    tx.execute("UPDATE folders SET auto=0,dirty=1 WHERE id=?1", [id])?;
+    index::unset(&tx, &format!("batch-{id}"))?;
+    tx.commit()?;
+    Ok(n as u64)
+}
+
 // ---------------------------------------------------------------- holding back
 
 /// Enough to take the last hold or put-back back again.
@@ -307,6 +318,9 @@ fn send_some(e: &Inner, net: &Net, c: &mut Connection, folder: &str) -> Result<(
                         return;
                     }
                     let Some(i) = todo.get(next.fetch_add(1, Relaxed)) else { return };
+                    if !e.still_queued(i.id) {
+                        continue;
+                    }
                     let r = send_one(e, net, &f.path.join(&i.rel), i)
                         .and_then(|_| net.sightings(&Sightings { folder: folder.into(), items: vec![seen(i)] }))
                         .and_then(|a| if a.safe.is_empty() { Err(Trouble::Offline) } else { Ok(()) });
@@ -317,7 +331,7 @@ fn send_some(e: &Inner, net: &Net, c: &mut Connection, folder: &str) -> Result<(
                         }
                         // changed, or refused for its own reasons: look at the file afresh
                         Err(t @ (Trouble::Mismatch | Trouble::Other(_))) => {
-                            eprintln!("send: item {} is looked at again: {t}", i.id);
+                            crate::log(&format!("send: item {} is looked at again: {t}", i.id));
                             out.lock().unwrap().push((i.id, false));
                         }
                         // the upload is gone because the server was just then
@@ -424,7 +438,7 @@ fn finished(e: &Inner, c: &mut Connection, id: &str) -> Result<()> {
         let n = b["n"].as_i64().unwrap_or(0) as u64;
         if n > 0 && b["auto"] == json!(false) {
             let f = index::folder(c, id)?;
-            index::notice(c, &format!("finished-{id}"), &format!("{} from {} {} safe at home.", items(n), f.name, if n == 1 { "is" } else { "are" }))?;
+            index::notice(c, &format!("finished-{id}"), &format!("{} from {} {} safe in the family archive.", items(n), f.name, if n == 1 { "is" } else { "are" }))?;
             index::put(c, "last_done", &json!({"folder": id, "n": n, "at": now()}))?;
         }
     }

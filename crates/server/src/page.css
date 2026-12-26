@@ -1,0 +1,17 @@
+body{font:18px/1.55 'Segoe UI',system-ui,sans-serif;margin:0;color:#16222B;background:#F3F6F7}
+main{max-width:34rem;margin:0 auto;padding:2.5rem 1.2rem}
+h1{line-height:1.2;font-size:1.7rem}small{opacity:.8}
+.b{display:block;width:100%;box-sizing:border-box;background:#0B6E69;color:#fff;font:inherit;font-weight:700;font-size:1.2rem;text-decoration:none;text-align:center;border:0;border-radius:14px;padding:1rem;margin:.3rem 0 1rem;cursor:pointer}
+a.p{color:#0B6E69}
+input{font:inherit;font-size:1.2rem;width:100%;box-sizing:border-box;padding:.8rem 1rem;border:2px solid #9FB0BB;border-radius:12px;background:transparent;color:inherit;margin:0 0 1rem}
+:focus-visible{outline:3px solid currentColor;outline-offset:2px}
+.w{background:#FFF1DD;color:#8A4B00;border-radius:12px;padding:.8rem 1rem}
+.k{display:inline-block;font-family:ui-monospace,Consolas,monospace;font-size:1.15rem;background:#E2F1EF;border-radius:8px;padding:.3rem .6rem;margin-top:.3rem;overflow-wrap:anywhere}
+ol{list-style:none;padding:0;counter-reset:s}ol>li{counter-increment:s;position:relative;padding-left:3rem;margin:0 0 1.2rem;min-height:2.2rem}ol>li>p:first-of-type{margin-top:0}
+ol>li::before{content:counter(s);position:absolute;left:0;top:0;width:2.1rem;height:2.1rem;border-radius:50%;background:#E2F1EF;font-weight:700;display:flex;align-items:center;justify-content:center}
+.pic{font-size:.8rem;line-height:1.4;border:1px solid #C5D0D7;border-radius:8px;padding:.7rem .9rem;max-width:24rem}
+.pic.dl{display:flex;gap:.8rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.pic.blue{background:#0B5CAD;color:#fff;border:0;display:flex;flex-direction:column;gap:.5rem}.pic .e{align-self:flex-end}
+.r{outline:3px solid #C77700;outline-offset:2px;border-radius:4px;padding:.1rem .5rem;font-weight:700}.blue .r{outline-color:#FFD24A}
+.on{width:2.6rem;height:1.4rem;border-radius:.7rem;background:linear-gradient(90deg,#2FA84F 45%,#fff 45% 92%,#2FA84F 92%);outline:3px solid #C77700;outline-offset:3px}
+@media(prefers-color-scheme:dark){body{color:#EAF0F3;background:#10181D}.b{background:#58C9BF;color:#06211F}a.p{color:#58C9BF}.k,ol>li::before{background:#14312F}.w{background:#33260F;color:#F2B766}input{border-color:#4A5C68}.pic{border-color:#33434E}}

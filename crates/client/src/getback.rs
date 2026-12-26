@@ -41,7 +41,7 @@ pub struct OwnFolder {
 }
 
 pub fn own_folders(c: &Connection) -> Result<Vec<OwnFolder>> {
-    Ok(c.prepare("SELECT id,name,path,level,stopped,computer,settings FROM own_folders ORDER BY name")?
+    Ok(c.prepare("SELECT id,COALESCE((SELECT name FROM folders f WHERE f.id=own_folders.id AND f.stopped=0),name),path,level,stopped,computer,settings FROM own_folders ORDER BY name")?
         .query_map([], |r| {
             Ok(OwnFolder {
                 id: r.get(0)?, name: r.get(1)?, path: r.get(2)?, level: Level::parse(&r.get::<_, String>(3)?), stopped: r.get(4)?, computer: r.get(5)?,
@@ -369,7 +369,7 @@ pub fn plan(e: &Inner, c: &Connection, picks: &[Pick]) -> Result<Value> {
 const SPARE: u64 = 500_000_000;
 
 pub fn desk_name() -> String {
-    format!("Back from home, {}", chrono::Local::now().format("%-d %B"))
+    format!("Back from the family archive, {}", chrono::Local::now().format("%-d %B"))
 }
 
 fn beside(p: &Path, what: &str) -> PathBuf {
@@ -557,7 +557,7 @@ fn fetch(e: &Inner, net: &crate::net::Net, hash: &str, size: u64, mtime: i64, de
             std::fs::remove_file(&part)?;
             return Ok(to);
         }
-        to = beside(dest, &if k == 1 { "from home".to_string() } else { format!("from home {k}") });
+        to = beside(dest, &if k == 1 { "from the archive".to_string() } else { format!("from the archive {k}") });
         k += 1;
     }
     Ok(to)
@@ -599,10 +599,19 @@ pub fn new_computer(e: &Inner, c: &Connection) -> Result<Value> {
 
 /// Watch the old folders here from now on, and fetch everything in them.
 pub fn put_all_back(e: &Inner, c: &mut Connection) -> Result<u64> {
+    // begun once and cut off: what was set up then is fetched all the same
+    let again = index::get::<bool>(c, "putting_back")?.unwrap_or(false);
     let here: HashSet<String> = index::folders(c)?.into_iter().map(|f| f.id).collect();
+    index::put(c, "putting_back", &true)?;
     let mut picks = vec![];
     for f in own_folders(c)? {
-        if here.contains(&f.id) || is_cloud(f.settings["kind"].as_str().unwrap_or("")) {
+        if is_cloud(f.settings["kind"].as_str().unwrap_or("")) {
+            continue;
+        }
+        if here.contains(&f.id) {
+            if again && !f.stopped {
+                picks.push(Pick { folder: Some(f.id.clone()), label: Some(f.name.clone()), ..Default::default() });
+            }
             continue;
         }
         let (p, _) = new_place(e, &f);
@@ -626,10 +635,22 @@ pub fn put_all_back(e: &Inner, c: &mut Connection) -> Result<u64> {
             e.scan_later(&f.id, 0);
         }
     }
+    let n = if picks.is_empty() { 0 } else { start(e, c, &picks, true)? };
     index::put(c, "met", &true)?;
     index::put(c, "started", &true)?;
-    if picks.is_empty() {
-        return Ok(0);
+    index::unset(c, "putting_back")?;
+    Ok(n)
+}
+
+/// Everything of a folder that a selection means, as the numbers the server
+/// knows them by. Earlier versions go with the latest one.
+pub fn chosen(c: &Connection, id: &str, s: &views::Sel) -> Result<Vec<i64>> {
+    let f = find_folder(c, id)?;
+    let here = Here::now(c)?;
+    let all = entries(c, &here, &f)?;
+    let mut v: Vec<i64> = views::select(&all, s).iter().map(|e| e.id).collect();
+    for sid in v.clone() {
+        v.extend(versions(c, sid)?.iter().map(|o| o.sid));
     }
-    start(e, c, &picks, true)
+    Ok(v)
 }

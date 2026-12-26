@@ -95,18 +95,22 @@ pub fn invite(data: &Path, name: &str, new_computer: bool) -> Result<String> {
     let (life, says) = if has_computer { (DAY, "one day") } else { (14 * DAY, "14 days") };
     // an older unused invitation for the same person stops working
     tx.execute("UPDATE invites SET expires=0 WHERE person=?1 AND used IS NULL", [id])?;
-    let code = crate::api::random_code(16);
+    let code = crate::api::four_words();
     tx.execute("INSERT INTO invites(code_hash,person,expires,created) VALUES(?1,?2,?3,?4)", params![hash_bytes(code.as_bytes()), id, t + life, t])?;
     tx.commit()?;
-    let mut s = format!("Send {name} this link. It works once, within {says}.\n\n    {}/join/{code}\n\n", cfg.url);
+    let address = cfg.url.split_once("://").map_or(cfg.url.as_str(), |x| x.1);
+    let words = code.replace('-', " ");
+    let hello = if has_computer {
+        format!("Hi {name}. This connects your other computer to the family archive.")
+    } else {
+        format!("Hi {name}. I've set up a safe place at my house for the family's photos, videos and papers.")
+    };
+    let mut s = format!(
+        "Send {name} this message. The invitation works once, within {says}.\n\n    {hello}\n\n    To join, go to {address} on your computer and type these four words:\n\n        {words}\n\n    Reading this on your computer already? Just click:\n    {}/join/{code}\n\n",
+        cfg.url
+    );
     if has_computer {
         s.push_str("You will be emailed when it is used. The computer gets nothing until you confirm it.\n");
-    } else {
-        let _ = write!(
-            s,
-            "Something you could send:\n\n    Hi {name}. I've set up a safe place at my house for the family's photos, videos and papers.\n    Open this on your computer to join: {}/join/{code}\n",
-            cfg.url
-        );
     }
     if !data.join("app/Reliquary-setup.exe").exists() && !data.join("app/Reliquary.AppImage").exists() {
         let _ = write!(s, "\nThe app itself is not on the server yet. Put the installers in {} first (see docs/OPERATING.md).\n", data.join("app").display());

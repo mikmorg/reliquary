@@ -5,13 +5,14 @@
 //! notices, starting with the computer, and updating itself.
 
 use reliquary_client::discover::Places;
-use reliquary_client::engine::{Engine, Tuning};
+use reliquary_client::engine::Tuning;
+use reliquary_client::hub::Hub;
 use reliquary_client::net;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, image::Image};
@@ -21,7 +22,10 @@ use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_notification::NotificationExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 
-type Eng = Arc<Engine>;
+type Eng = Arc<Hub>;
+
+/// What relatives call it, everywhere they meet it.
+const NAME: &str = "Family archive";
 
 /// Started by the computer, not by a person: stay by the clock.
 const QUIET: &str = "--quiet";
@@ -47,6 +51,35 @@ async fn open_item(app: AppHandle, e: State<'_, Eng>, args: Value) -> Result<(),
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|_| "It could not be opened.".into())
 }
 
+/// Pages of others that the phone set-up leads to. The window names one of
+/// these and nothing else.
+#[tauri::command]
+async fn open_page(app: AppHandle, which: String) -> Result<(), String> {
+    let at = match which.as_str() {
+        // Apple's iCloud in the Microsoft Store
+        "icloud" => "ms-windows-store://pdp/?ProductId=9PKTQ5699M62",
+        "takeout" => "https://takeout.google.com/settings/takeout/custom/photos",
+        _ => return Err("Nothing to open.".into()),
+    };
+    app.opener().open_url(at, None::<&str>).map_err(|_| "It could not be opened.".into())
+}
+
+/// Away with the window, after it has said that the app keeps working.
+#[tauri::command]
+async fn hide_window(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+}
+
+/// What the last notice was about, if the window is being opened because of it.
+#[derive(Default)]
+struct LastNotice(Mutex<Option<(Instant, Value)>>);
+#[tauri::command]
+async fn notice(last: State<'_, LastNotice>) -> Result<Value, ()> {
+    Ok(last.0.lock().unwrap().take().filter(|x| x.0.elapsed() < Duration::from_secs(1800)).map(|x| x.1).unwrap_or(Value::Null))
+}
+
 // ---------------------------------------------------------------- the window
 
 fn show(app: &AppHandle) {
@@ -54,10 +87,11 @@ fn show(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        let _ = app.emit("shown", ());
         return;
     }
     let r = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Reliquary")
+        .title(NAME)
         .inner_size(820.0, 760.0)
         .min_inner_size(360.0, 480.0)
         .center()
@@ -68,7 +102,7 @@ fn show(app: &AppHandle) {
 }
 
 fn tell(app: &AppHandle, text: &str) {
-    let _ = app.notification().builder().title("Reliquary").body(text).show();
+    let _ = app.notification().builder().title(NAME).body(text).show();
 }
 
 // ---------------------------------------------------------------- the icon by the clock
@@ -93,7 +127,7 @@ fn picture(k: &str) -> Image<'static> {
 
 fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     // There is no "Quit": someone who quits would silently stop being protected.
-    let open = MenuItem::with_id(app, "open", "Open Reliquary", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let line = MenuItem::with_id(app, "line", "Starting…", false, None::<&str>)?;
     let hour = MenuItem::with_id(app, "hour", "Pause for an hour", true, None::<&str>)?;
     let tomorrow = MenuItem::with_id(app, "tomorrow", "Pause until tomorrow", true, None::<&str>)?;
@@ -102,7 +136,7 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     let menu = Menu::with_items(app, &[&open, &gap()?, &line, &gap()?, &hour, &tomorrow, &look])?;
     let icon = TrayIconBuilder::with_id("main")
         .icon(picture("calm"))
-        .tooltip("Reliquary")
+        .tooltip(NAME)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| {
@@ -153,7 +187,8 @@ fn keep_tray(app: AppHandle, e: Eng, t: Tray) {
                 }
             }
             if let Some(n) = e.take_notice() {
-                tell(&app, &n);
+                *app.state::<LastNotice>().0.lock().unwrap() = Some((Instant::now(), json!({"who": n.who, "about": n.about})));
+                tell(&app, &n.text);
             }
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -181,12 +216,19 @@ fn invitation(args: &[String]) -> Option<String> {
 fn accept_invitation(app: &AppHandle, text: String) {
     let (app, e) = (app.clone(), app.state::<Eng>().inner().clone());
     std::thread::spawn(move || {
-        let state = |e: &Eng| e.call("status", json!({})).ok().and_then(|s| s["state"].as_str().map(String::from)).unwrap_or_default();
         for _ in 0..20 {
-            if !matches!(state(&e).as_str(), "new" | "disconnected") {
+            // the one that came with the installer is found again at every start
+            if e.is_settled(&text) {
                 return;
             }
             match e.call("join", json!({"link": text})) {
+                // someone else uses this computer already: the window asks
+                Ok(r) if r["second"].is_object() => {
+                    *app.state::<LastNotice>().0.lock().unwrap() = Some((Instant::now(), json!({"about": "second", "second": r["second"]})));
+                    let hh = app.clone();
+                    let _ = app.run_on_main_thread(move || show(&hh));
+                    return;
+                }
                 Ok(_) => {
                     let _ = app.emit("joined", ());
                     return;
@@ -248,9 +290,9 @@ async fn tokio_sleep(d: Duration) {
 // ---------------------------------------------------------------- starting
 
 /// Apart from where the program itself is installed (on Windows that is
-/// `AppData\Local\Reliquary`), so that updating or removing it cannot touch this.
+/// `AppData\Local\Family archive`), so that updating or removing it cannot touch this.
 fn data_dir() -> PathBuf {
-    std::env::var_os("RELIQUARY_APP_DATA").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("app.reliquary.family").join("engine"))
+    std::env::var_os("RELIQUARY_APP_DATA").map(PathBuf::from).unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| ".".into()).join("app.reliquary.family"))
 }
 
 /// An AppImage runs from wherever it was downloaded to, and people tidy up
@@ -281,7 +323,7 @@ fn move_in() {
         std::fs::write(
             apps.join("app.reliquary.family.desktop"),
             format!(
-                "[Desktop Entry]\nType=Application\nName=Reliquary\nComment=Keeps the family's photos, videos and papers safe at home\nExec=\"{}\" %u\nIcon={}\nCategories=Utility;\nMimeType=x-scheme-handler/reliquary;\n",
+                "[Desktop Entry]\nType=Application\nName={NAME}\nComment=Keeps the family's photos, videos and papers safe\nExec=\"{}\" %u\nIcon={}\nCategories=Utility;\nMimeType=x-scheme-handler/reliquary;\n",
                 to.display(), dir.join("icon.png").display()
             ),
         )
@@ -320,6 +362,7 @@ fn main() {
                 accept_invitation(app, i);
             }
         }))
+        .manage(LastNotice::default())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -333,7 +376,7 @@ fn main() {
             std::thread::spawn(move || {
                 let v: Vec<&str> = p.trim_matches('/').split('/').collect();
                 let img = match v[..] {
-                    [k @ ("f" | "o"), id, side] => id.parse().ok().zip(side.parse().ok()).and_then(|(i, s)| e.thumb(k, i, s)),
+                    [k, id, side] => id.parse().ok().zip(side.parse().ok()).and_then(|(i, s)| e.thumb(k, i, s)),
                     _ => None,
                 };
                 let r = tauri::http::Response::builder();
@@ -343,11 +386,16 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![call, pick_folder, open_item])
+        .invoke_handler(tauri::generate_handler![call, pick_folder, open_item, open_page, hide_window, notice])
         .setup(move |app| {
-            let e: Eng = Arc::new(Engine::start(&data_dir(), Places::real(), Tuning::default())?);
+            let e: Eng = Arc::new(Hub::start(&data_dir(), Places::real(), Tuning::default())?);
             app.manage(e.clone());
             let h = app.handle().clone();
+            let hh = h.clone();
+            let _ = h.notification().on_action(move |_| {
+                let h = hh.clone();
+                let _ = hh.run_on_main_thread(move || show(&h));
+            });
             // Linux without a tray still gets a window; the engine works either way.
             match tray(&h) {
                 Ok(t) => keep_tray(h.clone(), e.clone(), t),
@@ -378,11 +426,14 @@ fn main() {
         .on_window_event(move |w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 api.prevent_close();
-                let _ = w.hide();
+                // the first time, the window says that the app keeps working,
+                // and how to open it again; pressing × once more also closes it
                 let note = data_dir().join("told-about-tray");
                 if !told.swap(true, Relaxed) && !note.exists() {
-                    tell(w.app_handle(), "Reliquary keeps working down here. Closing the window does not stop it.");
                     let _ = std::fs::write(note, "");
+                    let _ = w.app_handle().emit("closing", ());
+                } else {
+                    let _ = w.hide();
                 }
             }
         })

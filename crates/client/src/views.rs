@@ -204,7 +204,7 @@ pub fn inside(all: &[Entry], sub: &str, view: Option<&str>, pointers: bool) -> V
     let view = view.filter(|x| ["folder", "date", "kind"].contains(x)).unwrap_or_else(|| default_view(&v));
     let mut look = vec![];
     if pointers {
-        for (k, title) in [("changed", "Newer versions of files that are at home already"), ("big", "The 20 largest files"), ("personal", "Names that suggest something personal"), ("saved", "Saved from the internet or from messages")] {
+        for (k, title) in [("changed", "Newer versions of files that are safe already"), ("big", "The 20 largest files"), ("personal", "Names that suggest something personal"), ("saved", "Saved from the internet or from messages")] {
             let g = special(&v, k);
             if !g.is_empty() {
                 look.push(card(title, json!({"sub": sub, "special": k}), &g));

@@ -8,7 +8,8 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use reliquary_client::discover::Places;
-use reliquary_client::engine::{Engine, Tuning};
+use reliquary_client::engine::Tuning;
+use reliquary_client::hub::Hub;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,10 +20,10 @@ async fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [data, home, ui, port] = &a[..] else { anyhow::bail!("usage: reliquary-devbridge <data> <home> <ui> <port>") };
     let tune = Tuning { settle: 1, checkin: 1, offline_quiet: 0, notice_gap: 0, retry: Duration::from_millis(400), mind_power: false, ..Default::default() };
-    let e = Arc::new(Engine::start(&PathBuf::from(data), Places::under(&PathBuf::from(home)), tune)?);
+    let e = Arc::new(Hub::start(&PathBuf::from(data), Places::under(&PathBuf::from(home)), tune)?);
     let ui = Arc::new(PathBuf::from(ui));
     let app = axum::Router::new()
-        .route("/call", post(|State(e): State<Arc<Engine>>, body: String| async move {
+        .route("/call", post(|State(e): State<Arc<Hub>>, body: String| async move {
             let v: Value = serde_json::from_str(&body).unwrap_or_default();
             let r = tokio::task::spawn_blocking(move || e.call(v["what"].as_str().unwrap_or(""), v["args"].clone())).await.unwrap();
             match r {
@@ -30,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
                 Err(s) => (StatusCode::BAD_REQUEST, axum::Json(json!(s))),
             }
         }))
-        .route("/thumb/{kind}/{id}/{side}", get(|State(e): State<Arc<Engine>>, P((k, id, side)): P<(String, i64, u32)>| async move {
+        .route("/thumb/{kind}/{id}/{side}", get(|State(e): State<Arc<Hub>>, P((k, id, side)): P<(String, i64, u32)>| async move {
             match tokio::task::spawn_blocking(move || e.thumb(&k, id, side)).await.unwrap() {
                 Some(v) => ([(header::CONTENT_TYPE, "image/jpeg")], v).into_response(),
                 None => StatusCode::NOT_FOUND.into_response(),

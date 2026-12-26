@@ -39,6 +39,21 @@ pub struct Join {
     pub version: String,
 }
 
+/// Whom an invitation is for, asked before it is used up.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Invited {
+    pub person: String,
+    pub organiser: String,
+}
+
+/// "Tell Mike something is wrong": what the person wrote, if anything, and
+/// what the app knows about itself. Never the name of a file.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Help {
+    pub words: String,
+    pub report: String,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Joined {
     pub token: String,
@@ -196,4 +211,5 @@ pub mod code {
     pub const MISMATCH: &str = "mismatch";
     pub const BAD: &str = "bad_request";
     pub const NOT_FOUND: &str = "not_found";
+    pub const BUSY: &str = "busy";
 }

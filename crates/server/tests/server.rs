@@ -341,3 +341,34 @@ fn status_rules_and_a_full_disk() {
     let n = std::fs::read_dir(t.data.join("unsent")).unwrap().count();
     assert_eq!(n, 1);
 }
+
+#[test]
+fn four_words_typed_passed_on_and_guessed_at() {
+    let t = start();
+    let text = reliquary_server::admin::invite(&t.data, "Maria", false).unwrap();
+    let c = code(&text);
+    assert!(text.contains(&c.replace('-', " ")) && c.split('-').count() == 4, "{text}");
+    let get = |p: &str| t.http.get(format!("{}{p}", t.url)).send().unwrap();
+    // typed with capitals and spaces, on the front page
+    assert!(get("/").text().unwrap().contains("four words"));
+    let page = get(&format!("/join?words=%20{}%20", c.replace('-', "%20%20").to_uppercase())).text().unwrap();
+    assert!(page.contains("Hello, Maria.") && page.contains("Windows protected your PC"), "{page}");
+    assert!(get("/join?words=one+two").text().unwrap().contains("four words, with a space"));
+    assert!(get("/join?words=river+apple+seven+river").text().unwrap().contains("don't fit an open invitation"));
+    // on a phone: what to type on the computer
+    let phone = t.http.get(format!("{}/join/{c}", t.url)).header("User-Agent", "iPhone").send().unwrap().text().unwrap();
+    assert!(phone.contains(&c.replace('-', " ")) && phone.contains("not on a phone"), "{phone}");
+    // asking whom it is for does not use it up
+    for _ in 0..2 {
+        assert_eq!(get(&format!("/api/v1/invite/{c}")).json::<Value>().unwrap()["person"], "Maria");
+    }
+    // guessing is slowed down for everyone together
+    let mut busy = 0;
+    for i in 0..90 {
+        let w = format!("{}-apple-seven-moon", ["river", "house", "table"][i % 3]);
+        busy += (get(&format!("/api/v1/invite/{w}")).status() == 429) as u32;
+    }
+    assert!(busy > 5, "{busy}");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(get(&format!("/api/v1/invite/{c}")).status(), 200, "and the right one works again at once");
+}

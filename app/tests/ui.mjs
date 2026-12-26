@@ -50,7 +50,7 @@ function put(file, body, day = '2020-06-14') {
   fs.utimesSync(file, t, t);
 }
 const admin = (...a) => execFileSync(bin('reliquary'), ['--data', data, ...a], { encoding: 'utf8' });
-const invite = (...a) => admin('invite', ...a).match(/https?:\S+\/join\/\w+/)[0];
+const invite = (...a) => admin('invite', ...a).match(/https?:\S+\/join\/[\w-]+/)[0];
 async function up(url) {
   for (let i = 0; i < 600; i++) {
     try { await fetch(url); return; } catch { await new Promise((r) => setTimeout(r, 50)); }
@@ -125,15 +125,20 @@ try {
   await m.page.fill('input[name=link]', 'hello');
   await m.b('Join the family archive');
   await m.has('does not look like an invitation');
-  await m.page.fill('input[name=link]', `Open this: ${invite('Maria')} thanks`);
+  // typed, as somebody would who has it on their phone
+  const words = invite('Maria').split('/join/')[1].replaceAll('-', ' ');
+  await m.page.fill('input[name=link]', `127.0.0.1:${base} ${words[0].toUpperCase()}${words.slice(1)}`);
   await m.b('Join the family archive');
   await m.h("Hello, Maria. You're in.");
+  await m.has('Mike looks after the archive and can see everything in it');
   await m.b('Continue');
   await m.shot('01-start');
   await m.b('Look for my photos');
   await m.h('We found these on your computer');
   await m.shot('02-findings');
-  assert.deepEqual(await m.page.locator('.found b').allInnerTexts(), ['Pictures', 'Documents']);
+  assert.deepEqual(await m.page.locator('.found b').allInnerTexts(), ['Pictures', 'Documents', 'Photos on your phone']);
+  await m.b('Show me Pictures');
+  await m.page.waitForFunction(() => String(window.opened).replaceAll('\\', '/').endsWith('/Pictures'));
   assert.deepEqual(await m.page.locator('.found button[aria-pressed=true]').allInnerTexts(), ['The whole family', 'Only me and Mike']);
   await m.b('Add 2 collections');
   await m.h('should I show you what it is');
@@ -141,11 +146,12 @@ try {
   await m.b('Yes, ask me first');
   await m.h('Family archive');
   await m.page.waitForFunction(() => document.querySelectorAll('.card').length === 2 && document.body.innerText.split('The report is ready').length === 3);
+  await m.has('The report on Pictures is ready.');
   await m.shot('04-home');
 
   // the review
   await m.b('See the report');
-  await m.h('Pictures: here is what would happen');
+  await m.h('15 items from Pictures will be added, for the whole family.');
   await m.nums('0/15/0/2');
   await m.b('Show the folders inside');
   await m.page.locator('li', { hasText: 'Christmas' }).locator('input').click();
@@ -184,14 +190,15 @@ try {
   await m.b('‹ Back');
   await m.nums('0/15/1/1');
   await m.b('Add 15 items');
-  await m.h('15 items are safe at home');
-  await m.has('The whole family can see them now');
+  await m.h('15 items are safe in the family archive');
+  await m.has('They are kept for the whole family');
   await m.shot('09-done');
   await m.b('Done');
 
   // documents come as a list, with their pointers
   await m.b('See the report');
   await m.has('Only you and Mike will be able to see these');
+  await m.h('14 items from Documents will be added, for only you and Mike.');
   await m.b('Show the folders inside');
   await m.page.locator('li', { hasText: 'Letters' }).getByRole('button', { name: 'Look inside' }).click();
   await m.has('Names that suggest something personal');
@@ -202,7 +209,7 @@ try {
   await m.b('‹ Back');
   await m.b('Back to the report');
   await m.b('Add 14 items');
-  await m.h('14 items are safe at home');
+  await m.h('14 items are safe in the family archive');
   await m.b('Done');
 
   // papers of every kind: headings by folder, finding by name, and a look inside
@@ -213,7 +220,7 @@ try {
   put(path.join(maria, 'Documents/Letters/2 Recipes.docx'), 'a better recipe', '2021-01-01');
   await m.page.locator('.card', { hasText: 'Documents' }).getByText('7 waiting for your OK').waitFor();
   await m.page.locator('.card', { hasText: 'Documents' }).getByRole('button', { name: 'See the report' }).click();
-  await m.has('1 of them is a newer version of a file that is at home already');
+  await m.has('1 of them is a newer version of a file that is safe already');
   await m.b('Show the folders inside');
   await m.shot('10a-report');
   await m.page.locator('li', { hasText: 'Family' }).getByRole('button', { name: 'Look inside' }).click();
@@ -260,7 +267,7 @@ try {
   await m.page.locator('.card', { hasText: 'Not in a folder' }).waitFor({ state: 'hidden' });
   await m.b('Back to the report');
   await m.b('Add 7 items');
-  await m.h('7 items are safe at home');
+  await m.h('7 items are safe in the family archive');
   await m.b('Done');
 
   // something new waits; something lost is pointed out and comes back
@@ -288,7 +295,7 @@ try {
   await m.page.fill('#q', 'IMG_2043');
   await m.has('Held back by you, so never sent');
   await m.page.fill('#q', 'nothing like this');
-  await m.has('Nothing at home matches');
+  await m.has('Nothing in the archive matches');
   await m.page.fill('#q', 'IMG_2044');
   await m.page.locator('#results .link').click();
   await m.page.waitForFunction(() => document.querySelector('.view img')?.naturalWidth > 0);
@@ -307,12 +314,105 @@ try {
   server = serve();
   await m.page.waitForFunction(() => !document.body.innerText.includes("Can't reach"));
 
-  // more, stop watching
-  await m.page.locator('.card', { hasText: 'Documents' }).getByRole('button', { name: 'More' }).click();
+  // help, larger text, and telling the organiser
+  await m.page.goto(`http://127.0.0.1:${base + 1}/`);
+  await m.b('Help');
+  await m.page.locator('summary', { hasText: 'If you want to stop' }).click();
+  await m.has('You can then remove the app like any other program');
+  await m.shot('17a-help');
+  await m.page.locator('#large').click();
+  await m.page.waitForFunction(() => document.documentElement.classList.contains('large'));
+  await m.shot('17b-large');
+  await m.page.locator('#large').click();
+  await m.page.waitForFunction(() => !document.documentElement.classList.contains('large'));
+  await m.b('Tell Mike something is wrong');
+  await m.page.fill('#words', 'It has gone quiet');
+  await m.b('Send to Mike');
+  await m.h('Mike has been told');
+  await m.b('Done');
+
+  // photos from a phone: the iCloud way and the cable
+  await m.b('Photos from your phone');
+  await m.h('Which phone do you have?');
+  await m.shot('17c-phone');
+  await m.b('An iPhone');
+  if (wine) {
+    await m.h("Are your iPhone's photos kept in iCloud?");
+    await m.shot('17d-icloud');
+    await m.b('Yes, it is green');
+    await m.b("I've done that");
+    await m.h('Waiting for your iPhone photos to arrive');
+    put(path.join(maria, 'Pictures/iCloud Photos/Photos/IMG_9001.png'), png(90));
+    await m.h('Your iPhone photos are here');
+    await m.b('Not now');
+    fs.rmSync(path.join(maria, 'Pictures/iCloud Photos'), { recursive: true });
+  } else {
+    await m.h('Plug your phone into this computer');
+    await m.b('‹ Back');
+    await m.b('Another phone');
+    await m.b('From Google Photos');
+    await m.b("Open Google's page for me");
+    assert.equal(await m.page.evaluate(() => window.opened), 'takeout');
+    await m.shot('17d-google');
+    await m.b('Done');
+  }
+
+  // a folder that was renamed
+  await m.h('Our family archive');
+  fs.renameSync(path.join(maria, 'Documents'), path.join(maria, 'My papers'));
+  await m.has(`Can't find the folder "Documents"`);
+  await m.shot('17e-lost');
+  m.page.once('dialog', (d) => d.accept(local(path.join(maria, 'My papers'))));
+  await m.b('Show me where it is now');
+  await m.page.locator('#word', { hasText: 'Found it. My papers is being watched again.' }).waitFor();
+  await m.page.waitForFunction(() => !document.body.innerText.includes("Can't find"));
+
+  // adding without asking is a decision, not a stray click
+  await m.b('More about My papers');
+  await m.b('Change');
+  await m.has('without asking you first');
   await m.shot('17-more');
+  await m.b('Yes, add without asking');
+  await m.has('New files here are added without asking');
+  put(path.join(maria, 'My papers/Letters/by itself.txt'), 'by itself');
+  for (let i = 0; !admin('status').includes('Maria: 3'); i++) { assert.ok(i < 200, admin('status')); await m.page.waitForTimeout(50); }
+  await m.b('Ask me first from now on');
+  await m.has('New files here wait for your OK');
+
+  // a second person on this computer
+  await m.b('Help');
+  await m.page.locator('summary', { hasText: 'Someone else uses this computer too' }).click();
+  await m.b('Use their invitation');
+  await m.page.fill('input[name=link]', invite('José'));
+  await m.b('Continue');
+  await m.h("This computer already keeps Maria's things.");
+  await m.shot('17f-second');
+  await m.b('Yes, add José');
+  await m.h("Hello, José. You're in.");
+  await m.b('Continue');
+  await m.has("Nothing of José's is being watched yet");
+  await m.b('Watch another folder');
+  await m.h('Whose folder will this be?');
+  await m.b("José's");
+  await m.b('Downloads');
+  await m.h('Who should see what is in Downloads?');
+  await m.b('Only José and Mike');
+  await m.h('Nothing new to add from Downloads');
+  await m.b('Keep watching this folder');
+  await m.page.locator('.card', { hasText: 'Downloads' }).getByText('Only José and Mike').waitFor();
+  assert.deepEqual(await m.page.locator('h3.sec').allInnerTexts().then((t) => t.map((x) => x.toLowerCase())), ['maria', 'josé']);
+  await m.shot('17g-two');
+  await m.b('Get something back');
+  await m.h('Whose things?');
+  await m.b("Maria's");
+  await m.page.locator('.card', { hasText: 'My papers' }).waitFor();
+  await m.b('‹ Back');
+
+  // more, stop watching
+  await m.b('More about My papers');
   await m.b('Stop watching');
   await m.page.locator('.acts').getByRole('button', { name: 'Stop watching' }).click();
-  await m.page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  await m.page.waitForFunction(() => !document.body.innerText.includes('My papers') || document.querySelectorAll('.card').length === 2);
 
   // a new computer
   const link = invite('Maria', '--new-computer');
@@ -322,7 +422,7 @@ try {
   await n.b('Join the family archive');
   await n.h('Hello, Maria. Nearly there.');
   await n.shot('18-waiting');
-  admin('yes', '2');
+  admin('yes', admin('todo').match(/(\d+)\s+Maria has a new computer/)[1]);
   await n.h('Welcome back, Maria.');
   await n.shot('19-newpc');
   await n.b('Put my things on this computer');

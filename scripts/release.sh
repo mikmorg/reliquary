@@ -33,14 +33,14 @@ platforms=()
 
 if [ "$only" != linux ]; then
   (cd app && npx tauri build $flag --target x86_64-pc-windows-gnu --bundles nsis --config "$conf")
-  f=target/x86_64-pc-windows-gnu/$profile/bundle/nsis/Reliquary_${version}_x64-setup.exe
+  f="target/x86_64-pc-windows-gnu/$profile/bundle/nsis/Family archive_${version}_x64-setup.exe"
   cp "$f" "$out/Reliquary-$version-setup.exe"; cp "$f" "$out/Reliquary-setup.exe"
   platforms+=("\"windows-x86_64\": {\"file\": \"Reliquary-$version-setup.exe\", \"signature\": \"$(cat "$f.sig")\"}")
 fi
 if [ "$only" != windows ]; then
   # an AppImage runs without FUSE when it is told to unpack itself
   (cd app && APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 npx tauri build $flag --bundles appimage --config "$conf")
-  f=target/$profile/bundle/appimage/Reliquary_${version}_amd64.AppImage
+  f="target/$profile/bundle/appimage/Family archive_${version}_amd64.AppImage"
   cp "$f" "$out/Reliquary-$version.AppImage"; cp "$f" "$out/Reliquary.AppImage"
   platforms+=("\"linux-x86_64\": {\"file\": \"Reliquary-$version.AppImage\", \"signature\": \"$(cat "$f.sig")\"}")
 fi

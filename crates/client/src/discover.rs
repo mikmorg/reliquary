@@ -222,7 +222,7 @@ fn tally(e: &Inner, rules: &Rules, root: &Path, leave: &[PathBuf]) -> Tally {
 pub fn search(e: &Inner, c: &Connection) -> Result<Vec<Finding>> {
     let rules = e.rules();
     let places = e.places();
-    let watched: Vec<PathBuf> = index::folders(c)?.into_iter().map(|f| f.path).collect();
+    let watched: Vec<PathBuf> = index::folders(c)?.into_iter().map(|f| f.path).chain(e.others().into_iter().map(|o| o.0)).collect();
     let declined: Vec<String> = c.prepare("SELECT path FROM declined")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let wanted = |p: &Path| !watched.iter().any(|w| p.starts_with(w)) && !declined.contains(&p.to_string_lossy().into_owned());
     let icloud = places.icloud();

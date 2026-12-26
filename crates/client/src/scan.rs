@@ -442,7 +442,7 @@ fn vanished(c: &Connection, f: &Folder) -> Result<()> {
         if !known {
             c.execute("INSERT INTO vanished(folder,dir,n,at) VALUES(?1,?2,?3,?4)", params![f.id, dir, n, now()])?;
             let name = dir.rsplit('/').next().unwrap_or(&dir);
-            index::notice(c, &format!("vanished-{dir}"), &format!("The whole folder \"{name}\" is no longer on this computer. All {n} items are safe at home."))?;
+            index::notice(c, &format!("vanished-{dir}"), &format!("The whole folder \"{name}\" is no longer on this computer. All {n} items are safe in the family archive."))?;
         }
     }
     Ok(())

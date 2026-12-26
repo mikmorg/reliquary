@@ -16,12 +16,12 @@ sed -i 's/^listen.*/listen = "127.0.0.1:8467"/' "$w/server/reliquary.toml"
 cp dist/app/* "$w/server/app/"
 RELIQUARY_LISTEN=127.0.0.1:8467 $r serve >"$w/server.log" 2>&1 & srv=$!
 sleep 1
-link=$($r invite Maria | grep -oE 'http://[^ ]+/join/[0-9a-f]+' | head -1)
+link=$($r invite Maria | grep -oE 'http://[^ ]+/join/[a-z-]+' | head -1)
 mkdir -p "$w/home/Downloads" "$w/home/Pictures"
 # the page offers the file under a name that carries the invitation
 url=http://127.0.0.1:8467$(curl -sf -A "Mozilla/5.0 (X11; Linux x86_64)" "$link" | grep -oE "class=b href='[^']*'" | cut -d"'" -f2)
 (cd "$w/home/Downloads" && curl -sfOJ "$url") || fail "could not download $url"
-got=$(ls "$w/home/Downloads"); echo "downloaded: ${got//[0-9a-f]/x}"
+got=$(ls "$w/home/Downloads"); echo "downloaded: $got"
 chmod +x "$w/home/Downloads/$got"
 # not through env(1): the "=" in the file name would look like a setting to it
 run() { (

@@ -19,7 +19,7 @@ r serve 2>/dev/null & pids+=($!)
 sleep 1
 code=$(r invite Maria | grep -o '/join/[0-9a-f]*' | head -1 | cut -d/ -f3)
 mkdir -p "$tmp/home/Pictures"
-img="$tmp/home/Reliquary ($code@127.0.0.1=$port).AppImage"
+img="$tmp/home/Family archive setup ($code at 127.0.0.1=$port).AppImage"
 cp "$tmp/old/Reliquary.AppImage" "$img"; chmod +x "$img"
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 HOME=$tmp/home XDG_CACHE_HOME=$tmp/home/.cache RELIQUARY_APP_DATA=$tmp/home/data RELIQUARY_HURRY=1 APPIMAGE_EXTRACT_AND_RUN=1 GDK_BACKEND=x11 "$img" --quiet > "$tmp/app.log" 2>&1 & pids+=($!)

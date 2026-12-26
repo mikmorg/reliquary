@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use rand::RngCore;
 use reliquary_common::api::*;
-use reliquary_common::{hash_bytes, human_size, is_hash, is_safe_rel, items};
+use reliquary_common::{hash_bytes, human_size, invite_words, is_hash, is_safe_rel, items};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -27,16 +27,31 @@ pub struct App {
     db: Arc<Mutex<Connection>>,
     /// Held while content moves into or out of the archive.
     pub commit_lock: Arc<Mutex<()>>,
-    /// Uploads being written to at this moment.
     /// Uploads being received or filed right now.
     pub busy: Arc<Mutex<HashSet<String>>>,
+    guesses: Arc<Mutex<Guesses>>,
+}
+
+/// Four words can be typed, and so can be guessed at. However many computers
+/// try, together they get ten tries a second, which leaves a guesser about one
+/// chance in a million during the whole life of an invitation.
+struct Guesses {
+    left: f64,
+    at: std::time::Instant,
+    wrong_today: (i64, u32),
+}
+const TRIES: f64 = 10.0;
+impl Default for Guesses {
+    fn default() -> Self {
+        Guesses { left: TRIES * 6.0, at: std::time::Instant::now(), wrong_today: (0, 0) }
+    }
 }
 
 impl App {
     pub fn open(data: PathBuf, cfg: Config) -> anyhow::Result<App> {
         let store = Store::open(&data)?;
         let c = db::open(&data)?;
-        Ok(App { data, cfg: Arc::new(cfg), store, db: Arc::new(Mutex::new(c)), commit_lock: Default::default(), busy: Default::default() })
+        Ok(App { data, cfg: Arc::new(cfg), store, db: Arc::new(Mutex::new(c)), commit_lock: Default::default(), busy: Default::default(), guesses: Default::default() })
     }
     fn full(&self, extra: u64) -> bool {
         self.store.free_bytes().map(|f| f < extra.saturating_add(self.cfg.keep_free_gb * 1_000_000_000)).unwrap_or(true)
@@ -69,6 +84,14 @@ pub struct Who {
     pub person: i64,
     pub name: String,
     pub waiting: bool,
+}
+
+/// An invitation: four ordinary words, to be read off a phone and typed.
+pub fn four_words() -> String {
+    use rand::seq::IndexedRandom;
+    let all: Vec<&str> = include_str!("words.txt").lines().collect();
+    let mut r = rand::rng();
+    (0..4).map(|_| *all.choose(&mut r).expect("words")).collect::<Vec<_>>().join("-")
 }
 
 pub fn random_code(bytes: usize) -> String {
@@ -106,6 +129,9 @@ fn confirmed(c: &Connection, h: &HeaderMap) -> R<Who> {
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/", get(front))
+        .route("/join", get(typed))
+        .route("/api/v1/invite/{code}", get(invited))
+        .route("/api/v1/help", post(help))
         .route("/health", get(|| async { "ok" }))
         .route("/join/{code}", get(join_page))
         .route("/get/{code}/{platform}", get(download_app))
@@ -142,60 +168,167 @@ pub async fn serve(app: App, listener: tokio::net::TcpListener) -> anyhow::Resul
 fn page(title: &str, body: &str) -> Html<String> {
     Html(format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=robots content=noindex>
-<title>{title}</title><style>body{{font:18px/1.55 'Segoe UI',system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1.2rem;color:#16222B;background:#F3F6F7}}
-a.b{{display:block;background:#0B6E69;color:#fff;font-weight:700;font-size:1.2rem;text-decoration:none;text-align:center;border-radius:14px;padding:1rem;margin:1rem 0}}a.p{{color:#0B6E69}}
-@media(prefers-color-scheme:dark){{body{{color:#EAF0F3;background:#10181D}}a.b{{background:#58C9BF;color:#06211F}}a.p{{color:#58C9BF}}}}small{{opacity:.75}}</style><h1>{title}</h1>{body}</html>"
+<title>{title}</title><style>{}</style><main><h1>{title}</h1>{body}</main></html>",
+        include_str!("page.css")
     ))
 }
 
+fn front_page(note: &str) -> Html<String> {
+    page(
+        "The family archive",
+        &format!(
+            "<p>Were you invited? Type the four words from your invitation.</p>{note}
+<form action=/join><input name=words aria-label='The four words' autocomplete=off autocapitalize=none spellcheck=false placeholder='four words' autofocus>
+<button class=b>Continue</button></form><p><small>Capital letters don't matter.</small></p>"
+        ),
+    )
+}
 async fn front() -> Html<String> {
-    page("The family archive", "<p>There is nothing to see here. If you were invited, use the link in your message.</p>")
+    front_page("")
+}
+
+#[derive(serde::Deserialize)]
+struct Typed {
+    #[serde(default)]
+    words: String,
+}
+/// The words as typed on the front page.
+async fn typed(State(app): State<App>, Query(q): Query<Typed>) -> R<Response> {
+    let note = |t: &str| (StatusCode::OK, front_page(&format!("<p class=w role=alert>{t}</p>"))).into_response();
+    let Some(code) = invite_words(&q.words) else {
+        return Ok(note("An invitation is four words, with a space between them."));
+    };
+    let found = may_guess(&app).and_then(|_| invite(&app, &app.db.lock().unwrap(), &code));
+    Ok(match found {
+        Ok(Some(_)) => axum::response::Redirect::to(&format!("/join/{code}")).into_response(),
+        Ok(None) => note(&format!("Those words don't fit an open invitation. Please check them. If they are right, the invitation has been used or is too old: ask {} for a new one.", esc(&app.cfg.organiser))),
+        Err(_) => note("Too many tries just now. Please wait a minute and try again."),
+    })
+}
+
+fn may_guess(app: &App) -> R<()> {
+    let mut g = app.guesses.lock().unwrap();
+    let t = std::time::Instant::now();
+    g.left = (g.left + t.duration_since(g.at).as_secs_f64() * TRIES).min(TRIES * 6.0);
+    g.at = t;
+    if g.left < 1.0 {
+        return Err(Fail(StatusCode::TOO_MANY_REQUESTS, code::BUSY, "Too many tries just now. Please wait a minute and try again.".into()));
+    }
+    g.left -= 1.0;
+    Ok(())
+}
+/// Nobody mistypes this often. Say so, once a day.
+fn wrong_guess(app: &App, c: &Connection) -> anyhow::Result<()> {
+    let mut g = app.guesses.lock().unwrap();
+    let day = now() / 86400;
+    if g.wrong_today.0 != day {
+        g.wrong_today = (day, 0);
+    }
+    g.wrong_today.1 += 1;
+    if g.wrong_today.1 == 500 {
+        db::news(c, "guessing", true, 86400, "Someone is guessing at invitations\n\n500 wrong ones were tried today. Four words cannot be guessed at the speed this server allows, so nothing is lost. If you would rather be sure, invite people only when they are ready to join.")?;
+    }
+    Ok(())
 }
 
 pub fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
-fn invite(c: &Connection, code: &str) -> R<Option<(i64, String)>> {
-    Ok(c.query_row(
-        "SELECT i.person,p.name FROM invites i JOIN persons p ON p.id=i.person WHERE code_hash=?1 AND used IS NULL AND expires>?2",
-        params![hash_bytes(code.as_bytes()), now()],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .optional()?)
+/// Whom an unused invitation is for. Call `may_guess` first.
+fn invite(app: &App, c: &Connection, code: &str) -> R<Option<(i64, String, i64)>> {
+    let r = match invite_words(code) {
+        Some(w) => c
+            .query_row(
+                "SELECT i.person,p.name,i.expires FROM invites i JOIN persons p ON p.id=i.person WHERE code_hash=?1 AND used IS NULL AND expires>?2",
+                params![hash_bytes(w.as_bytes()), now()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?,
+        None => None,
+    };
+    if r.is_none() {
+        wrong_guess(app, c)?;
+    }
+    Ok(r)
+}
+
+async fn invited(State(app): State<App>, UrlPath(code): UrlPath<String>) -> R<Json<Invited>> {
+    may_guess(&app)?;
+    let Some((_, person, _)) = invite(&app, &app.db.lock().unwrap(), &code)? else {
+        return Err(Fail(StatusCode::GONE, code::BAD_INVITE, "This invitation has been used or is too old.".into()));
+    };
+    Ok(Json(Invited { person, organiser: app.cfg.organiser.clone() }))
 }
 
 async fn join_page(State(app): State<App>, UrlPath(code): UrlPath<String>, h: HeaderMap) -> R<Response> {
-    let found = invite(&app.db.lock().unwrap(), &code)?;
+    may_guess(&app)?;
+    let found = invite(&app, &app.db.lock().unwrap(), &code)?;
     let org = esc(&app.cfg.organiser);
-    let Some((_, name)) = found else {
+    let Some((_, name, until)) = found else {
         return Ok((StatusCode::GONE, page("This invitation cannot be used", &format!("<p>It has already been used, or it is too old. Nothing is wrong with your computer. Ask {org} for a new one.</p>"))).into_response());
     };
+    let code = invite_words(&code).unwrap_or_default();
     let ua = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     let phone = ua.contains("android") || ua.contains("iphone") || ua.contains("ipad");
     let linux = ua.contains("linux") && !phone;
-    let (first, second) = if linux { (("linux", "Linux"), ("windows", "Windows")) } else { (("windows", "Windows"), ("linux", "Linux")) };
     let name = esc(&name);
+    let get = |k: &str| format!("/get/{code}/{k}");
     let body = if phone {
-        format!("<p>Hello, {name}. This part is done on a computer, not on a phone.</p><p><b>Open this same message on your Windows or Linux computer</b> and click the link there.</p>")
-    } else {
+        let day = chrono::DateTime::from_timestamp(until, 0).map(|d| d.format("%-d %B").to_string()).unwrap_or_default();
         format!(
-            "<p>Hello, {name}. This puts a small app on your computer that keeps the family's photos, videos and papers safe at {org}'s house.</p>
-<a class=b href='/get/{code}/{}'>Get the app for {}</a>
-<p>Then open the file that was downloaded. The app starts by itself and already knows who you are.</p>
-<p><small>Different computer? <a class=p href='/get/{code}/{}'>Get it for {}</a>.<br>Already have the app? <a class=p href='reliquary://join?link={}/join/{code}'>Open it with this invitation</a>.</small></p>",
-            first.0, first.1, second.0, second.1, esc(&app.cfg.url)
+            "<p>This part is done on a computer, not on a phone.</p><ol><li><p>On your computer, open the internet (Edge, Chrome or Firefox).</p><li><p>At the very top, type<br><b class=k>{}</b></p><li><p>Then type your four words:<br><b class=k>{}</b></p></ol><p><small>The words work once, until {day}.</small></p>",
+            esc(app.cfg.url.split_once("://").map_or(app.cfg.url.as_str(), |x| x.1)),
+            code.replace('-', " ")
+        )
+    } else {
+        let steps = if linux {
+            format!(
+                "<li><a class=b href='{}'>Get the app for Linux</a><li><p>Open your Downloads. Right-click the file, choose <b>Properties</b>, and allow it to run as a program.</p><div class='pic dl'><span>Executable as program</span><span class=on></span></div><li><p>Open the file. The app starts and already knows who you are.</p>",
+                get("linux")
+            )
+        } else {
+            format!(
+                "<li><a class=b href='{}'>Get the app for Windows</a><li><p>Your browser may ask about the file. Choose <b>Keep</b>.</p><div class='pic dl'><span>Family archive setup isn't commonly downloaded.</span><span class=r>Keep</span></div><li><p>Open the file. Windows may show a blue box. Click <b>More info</b>, then <b>Run anyway</b>.</p><div class='pic blue'><b>Windows protected your PC</b><span>Microsoft Defender SmartScreen prevented an unrecognised app from starting.</span><span><span class=r>More info</span></span><span class=e><span class=r>Run anyway</span> &nbsp; Don't run</span></div><p><small>Windows shows this for any program it has not seen often. This one was made for our family.</small></p>",
+                get("windows")
+            )
+        };
+        let (other, other_name) = if linux { ("windows", "Windows") } else { ("linux", "Linux") };
+        format!(
+            "<p>This puts a small app on your computer. It keeps the family's photos, videos and papers safe at {org}'s house.</p><ol>{steps}</ol><p>The app starts by itself and already knows who you are.</p>
+<p><small>Different computer? <a class=p href='{}'>Get it for {other_name}</a>.<br>Already have the app? <a class=p href='reliquary://join?link={}/join/{code}'>Open it with this invitation</a>.</small></p>",
+            get(other), esc(&app.cfg.url)
         )
     };
-    Ok(page("Join the family archive", &body).into_response())
+    Ok(page(&format!("Hello, {name}."), &body).into_response())
+}
+
+/// A relative asks for help. It reaches the organiser as an email at once.
+async fn help(State(app): State<App>, h: HeaderMap, Json(q): Json<Help>) -> R<StatusCode> {
+    let c = app.db.lock().unwrap();
+    let w = who(&c, &h)?;
+    let recent: i64 = c.query_row("SELECT COUNT(*) FROM news WHERE key LIKE ?1 AND created>?2", params![format!("help-{}-%", w.computer), now() - 86400], |r| r.get(0))?;
+    if recent >= 10 {
+        return Err(Fail(StatusCode::TOO_MANY_REQUESTS, code::BUSY, "That has been passed on already.".into()));
+    }
+    let cut = |t: &str, n: usize| t.chars().filter(|c| *c == '\n' || !c.is_control()).take(n).collect::<String>();
+    let words = cut(&q.words, 4000);
+    let computer: String = c.query_row("SELECT name FROM computers WHERE id=?1", [w.computer], |r| r.get(0))?;
+    db::news(&c, &format!("help-{}-{}", w.computer, now()), true, 0, &format!(
+        "{} says something is wrong\n\n{}\n\nOn the computer \"{computer}\". What the app says about itself:\n\n{}\n",
+        w.name, if words.trim().is_empty() { "They wrote nothing." } else { words.trim() }, cut(&q.report, 20_000)
+    ))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The installer, under a file name that carries the invitation. The app reads
 /// it from there on first start, so nobody types or pastes anything.
 async fn download_app(State(app): State<App>, UrlPath((code, platform)): UrlPath<(String, String)>) -> R<Response> {
-    if invite(&app.db.lock().unwrap(), &code)?.is_none() {
+    may_guess(&app)?;
+    if invite(&app, &app.db.lock().unwrap(), &code)?.is_none() {
         return Err(missing());
     }
+    let code = invite_words(&code).unwrap_or_default();
     let (file, ext) = match platform.as_str() {
         "windows" => ("Reliquary-setup.exe", "exe"),
         "linux" => ("Reliquary.AppImage", "AppImage"),
@@ -207,7 +340,7 @@ async fn download_app(State(app): State<App>, UrlPath((code, platform)): UrlPath
     }
     let host = app.cfg.url.split_once("://").map(|x| x.1).unwrap_or(&app.cfg.url);
     // ':' cannot be in a Windows file name; '=' stands in for it before a port
-    let name = format!("Reliquary ({code}@{}).{ext}", host.replace(':', "="));
+    let name = format!("Family archive setup ({code} at {}).{ext}", host.replace(':', "="));
     let f = tokio::fs::File::open(&path).await?;
     let len = f.metadata().await?.len();
     Ok((
@@ -222,13 +355,14 @@ async fn download_app(State(app): State<App>, UrlPath((code, platform)): UrlPath
 }
 
 async fn join(State(app): State<App>, Json(j): Json<Join>) -> R<Json<Joined>> {
+    may_guess(&app)?;
     let mut c = app.db.lock().unwrap();
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let Some((person, name)) = invite(&tx, &j.code)? else {
+    let Some((person, name, _)) = invite(&app, &tx, &j.code)? else {
         return Err(Fail(StatusCode::GONE, code::BAD_INVITE, "This invitation has been used or is too old.".into()));
     };
     let t = now();
-    tx.execute("UPDATE invites SET used=?2 WHERE code_hash=?1", params![hash_bytes(j.code.as_bytes()), t])?;
+    tx.execute("UPDATE invites SET used=?2 WHERE code_hash=?1", params![hash_bytes(invite_words(&j.code).unwrap_or_default().as_bytes()), t])?;
     // A person who already has things here: whoever opened this could otherwise
     // fetch them, so the organiser looks first.
     let known: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM computers WHERE person=?1)", [person], |r| r.get(0))?;

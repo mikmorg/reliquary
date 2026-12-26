@@ -3,7 +3,7 @@ name = "reliquary-app"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Keeps the family's photos, videos and papers safe at home"
+description = "Keeps the family's photos, videos and papers safe"
 
 [[bin]]
 name = "reliquary-app"

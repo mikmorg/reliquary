@@ -36,6 +36,13 @@ pub fn hash_bytes(b: &[u8]) -> String {
 
 /// A content hash as it travels: 64 lowercase hex digits and nothing else, so
 /// it is always safe to use as a file name.
+/// The four words of an invitation, however they were typed or passed on:
+/// "River Apple  seven, moon" is `river-apple-seven-moon`.
+pub fn invite_words(t: &str) -> Option<String> {
+    let v: Vec<String> = t.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).map(|w| w.to_ascii_lowercase()).collect();
+    (v.len() == 4 && v.iter().all(|w| (3..=8).contains(&w.len()))).then(|| v.join("-"))
+}
+
 pub fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }

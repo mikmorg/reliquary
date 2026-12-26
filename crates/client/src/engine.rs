@@ -77,6 +77,10 @@ pub struct Live {
     checkin_at: i64,
     undo: Option<Undo>,
     rules: Option<Arc<Rules>>,
+    /// The latest kinds of trouble: when last, which, how often in a row.
+    troubles: Vec<(i64, String, u32)>,
+    /// Folders that someone else on this computer has given to the archive.
+    others: Vec<(PathBuf, String)>,
 }
 
 pub struct Inner {
@@ -102,6 +106,7 @@ struct Counts {
     cloud: u64,
     checking: u64,
     queued: u64,
+    queued_bytes: u64,
 }
 
 impl Inner {
@@ -141,6 +146,13 @@ impl Inner {
     }
     pub fn places(&self) -> Places {
         self.places.lock().unwrap().clone()
+    }
+    pub fn others(&self) -> Vec<(PathBuf, String)> {
+        self.live.lock().unwrap().others.clone()
+    }
+    /// Is this item still meant to go, or has the person stopped it meanwhile?
+    pub fn still_queued(&self, id: i64) -> bool {
+        self.db.lock().unwrap().query_row("SELECT 1 FROM files WHERE id=?1 AND state=7", [id], |_| Ok(())).optional().ok().flatten().is_some()
     }
     pub fn piece(&self) -> u64 {
         self.live.lock().unwrap().piece
@@ -183,6 +195,13 @@ impl Inner {
     }
     pub fn trouble(&self, t: &Trouble) {
         let mut l = self.live.lock().unwrap();
+        let kind = format!("{t:?}").split('(').next().unwrap_or("").to_string();
+        match l.troubles.last_mut().filter(|x| x.1 == kind) {
+            Some(x) => (x.0, x.2) = (now(), x.2 + 1),
+            None => l.troubles.push((now(), kind, 1)),
+        }
+        let old = l.troubles.len().saturating_sub(12);
+        l.troubles.drain(..old);
         match t {
             Trouble::Offline => {
                 l.offline = true;
@@ -196,7 +215,7 @@ impl Inner {
             Trouble::Waiting => l.waiting = true,
             Trouble::Full => l.full = true,
             // for whoever looks at the log; there is nothing the person can do about it
-            Trouble::Other(s) => eprintln!("trouble: {s}"),
+            Trouble::Other(s) => crate::log(&format!("trouble: {s}")),
             _ => {}
         }
         self.changed();
@@ -229,6 +248,7 @@ impl Inner {
                     x.add_bytes += b;
                     if s == 7 {
                         x.queued += n;
+                        x.queued_bytes += b;
                     }
                 }
             }
@@ -293,7 +313,7 @@ impl Engine {
             threads.push(std::thread::Builder::new().name(name.into()).spawn(move || {
                 while !i.stopping() {
                     if let Err(e) = f(&i) {
-                        eprintln!("{name}: {e:#}");
+                        crate::log(&format!("{name}: {e:#}"));
                         i.nap(Duration::from_secs(5));
                     }
                 }
@@ -319,7 +339,7 @@ impl Engine {
         call(&self.inner, what, a).map_err(|e| {
             let s = format!("{e}");
             if e.downcast_ref::<rusqlite::Error>().is_some() || e.downcast_ref::<serde_json::Error>().is_some() {
-                eprintln!("{what}: {e:#}");
+                crate::log(&format!("{what}: {e:#}"));
                 return "Something went wrong. Nothing was sent or changed.".into();
             }
             s
@@ -374,8 +394,29 @@ impl Engine {
     /// Something to tell the person, if now is a good moment. At most one a
     /// day and only in the daytime, except the answer they are waiting for.
     pub fn take_notice(&self) -> Option<String> {
+        self.take_notice_about().map(|x| x.1)
+    }
+    /// The same, with what it is about: `waiting-<folder>`, `found` and so on.
+    pub fn take_notice_about(&self) -> Option<(String, String)> {
         let c = self.inner.db.lock().unwrap();
         take_notice(&self.inner, &c).ok().flatten()
+    }
+    /// The folders watched here, so that nobody else on this computer is
+    /// offered them as well.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        index::folders(&self.inner.db.lock().unwrap()).unwrap_or_default().into_iter().map(|f| f.path).collect()
+    }
+    pub fn set_others(&self, v: Vec<(PathBuf, String)>) {
+        self.inner.live.lock().unwrap().others = v;
+    }
+    /// Whose this is, once joined.
+    pub fn person(&self) -> Option<String> {
+        self.inner.live.lock().unwrap().net.as_ref()?;
+        index::get(&self.inner.db.lock().unwrap(), "person").ok().flatten()
+    }
+    pub fn is_connected(&self) -> bool {
+        let l = self.inner.live.lock().unwrap();
+        l.net.is_some() && !l.disconnected
     }
     pub fn note_update_failing(&self, failing: bool) {
         let c = self.inner.db.lock().unwrap();
@@ -421,7 +462,7 @@ impl Source {
     }
 }
 
-fn take_notice(e: &Inner, c: &Connection) -> Result<Option<String>> {
+fn take_notice(e: &Inner, c: &Connection) -> Result<Option<(String, String)>> {
     use chrono::Timelike;
     let t = now();
     c.execute("DELETE FROM notices WHERE shown IS NULL AND at<?1", [t - 3 * DAY])?;
@@ -448,7 +489,7 @@ fn take_notice(e: &Inner, c: &Connection) -> Result<Option<String>> {
     }
     c.execute("UPDATE notices SET shown=?2 WHERE id=?1", params![best.0, t])?;
     c.execute("DELETE FROM notices WHERE shown IS NOT NULL AND shown<?1", [t - 30 * DAY])?;
-    Ok(Some(best.2))
+    Ok(Some((best.1, best.2)))
 }
 
 // ---------------------------------------------------------------- the threads
@@ -476,7 +517,7 @@ fn looker(e: &Inner) -> Result<()> {
         e.changed();
         if let Err(err) = r {
             if err.downcast_ref::<Trouble>().is_none() {
-                eprintln!("look: {err:#}");
+                crate::log(&format!("look: {err:#}"));
             }
             e.scan_later(&id, 300);
         }
@@ -625,6 +666,7 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     index::put(c, "person", &a.person)?;
     index::put(c, "organiser", &a.organiser)?;
     index::put(c, "waiting", &a.waiting)?;
+    index::put(c, "reached_at", &now())?;
     if a.waiting {
         return Ok(());
     }
@@ -783,6 +825,28 @@ fn now_and_then(e: &Inner, c: &Connection, t: i64) -> Result<()> {
             find(e, c, true)?;
         }
     }
+    // a copy from Google that has just been downloaded
+    let looked: i64 = index::get(c, "downloads_at")?.unwrap_or(0);
+    if t - looked >= e.tune.busy && index::get::<bool>(c, "started")?.unwrap_or(false) && !e.live.lock().unwrap().finding {
+        index::put(c, "downloads_at", &t)?;
+        let declined: Vec<String> = c.prepare("SELECT path FROM declined")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let mut known: Vec<Finding> = index::get(c, "findings")?.unwrap_or_default();
+        for f in takeout::find(&e.places(), &declined) {
+            if !known.iter().any(|k| k.path == f.path) {
+                known.retain(|k| k.kind != "google");
+                known.push(f);
+                index::put(c, "findings", &known)?;
+                index::put(c, "findings_new", &true)?;
+                index::notice(c, "found", "Your photos from Google have arrived on this computer. Open to choose who should see them.")?;
+                e.changed();
+            }
+        }
+    }
+    let google: i64 = index::get(c, "google_set")?.unwrap_or(0);
+    if google > 0 && t - google > 355 * DAY {
+        index::unset(c, "google_set")?;
+        index::notice(c, "google", "Google stops sending copies of your photos after a year. Open to set it up for another year.")?;
+    }
     let week: i64 = index::get(c, "weekly_at")?.unwrap_or(0);
     if t - week > 7 * DAY {
         index::put(c, "weekly_at", &t)?;
@@ -850,7 +914,7 @@ fn on_thread(e: &Arc<Inner>, f: impl FnOnce(&Inner, &mut Connection) -> Result<(
     std::thread::spawn(move || {
         let r = index::open(&e.dir).and_then(|mut c| f(&e, &mut c));
         if let Err(x) = r {
-            eprintln!("in the background: {x:#}");
+            crate::log(&format!("in the background: {x:#}"));
             let technical = x.chain().any(|c| c.is::<std::io::Error>() || c.is::<rusqlite::Error>() || c.is::<zip::result::ZipError>());
             let text = if technical { "That did not work, and nothing was sent. The file may be damaged or incomplete, or the disk may be full.".to_string() } else { x.to_string() };
             e.progress(|l| {
@@ -904,6 +968,9 @@ pub fn add_folder(e: &Inner, c: &Connection, path: &Path, name: Option<&str>, le
         if path.starts_with(&f.path) {
             bail!("That folder is part of \"{}\", which is watched already.", f.name);
         }
+    }
+    if let Some((_, who)) = e.others().into_iter().find(|(p, _)| path.starts_with(p)) {
+        bail!("That folder is {who}'s already. A folder belongs to one of you.");
     }
     let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
     let name = name.map(String::from).unwrap_or(shown);
@@ -961,6 +1028,9 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
     match what {
         // slow or networked things do not hold the door open for others
         "join" => return join(e, s(&a, "link")?),
+        // is there a phone, and are its photos coming in by iCloud?
+        "phone" => return Ok(phone_state(e)),
+        "tell" => return tell(e, a["words"].as_str().unwrap_or("")),
         "suggest" => return Ok(json!(discover::suggest(e, Path::new(s(&a, "path")?)))),
         "find" => {
             if !e.live.lock().unwrap().finding {
@@ -984,7 +1054,11 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         }
         "answer" => {
             // [{path, choice: family | personal | no}]
-            let v: Vec<Finding> = index::get(c, "findings")?.unwrap_or_default();
+            // with two people here, one searched and the other may be given a part
+            let v: Vec<Finding> = match serde_json::from_value(a["findings"].clone()) {
+                Ok(v) => v,
+                Err(_) => index::get(c, "findings")?.unwrap_or_default(),
+            };
             let ask: Option<bool> = a["ask_first"].as_bool();
             if let Some(x) = ask {
                 index::put(c, "ask_first", &x)?;
@@ -1025,6 +1099,28 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
                 v.insert(0, json!({"name": "iPhone photos (iCloud)", "path": i, "kind": "icloud"}));
             }
             json!(v)
+        }
+        "copy_phone" => {
+            let f: Finding = serde_json::from_value(a["phone"].clone())?;
+            import(e, f, Level::parse(s(&a, "level")?), false);
+            index::put(c, "started", &true)?;
+            Value::Null
+        }
+        "stop_sending" => {
+            let id = s(&a, "id")?;
+            let n = send::stop(c, id)?;
+            e.changed();
+            json!(n)
+        }
+        "relocate" => relocate(e, c, s(&a, "id")?, Path::new(s(&a, "path")?))?,
+        "google_set" => {
+            // Google sends copies for a year; then it has to be asked again
+            index::put(c, "google_set", &now())?;
+            Value::Null
+        }
+        "set_large" => {
+            index::put(c, "large", &a["on"].as_bool().unwrap_or(false))?;
+            Value::Null
         }
         "add_folder" => {
             let p = PathBuf::from(s(&a, "path")?);
@@ -1221,12 +1317,22 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         "back_plan" => getback::plan(e, c, &serde_json::from_value::<Vec<getback::Pick>>(a["picks"].clone())?)?,
         "back_start" => json!(getback::start(e, c, &serde_json::from_value::<Vec<getback::Pick>>(a["picks"].clone())?, a["orig"].as_bool().unwrap_or(false))?),
         "ask_remove" => {
-            let sid = i(&a, "sid")?;
-            getback::own(c, sid)?;
-            c.execute("INSERT OR IGNORE INTO asked_here VALUES(?1)", [sid])?;
-            c.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&NewRequest::Remove { ids: vec![sid] })?])?;
+            // one item, a group of a folder, or the whole of it
+            let ids = match a["sid"].as_i64() {
+                Some(sid) => vec![getback::own(c, sid)?.sid],
+                None => getback::chosen(c, s(&a, "id")?, &serde_json::from_value(a["sel"].clone()).unwrap_or_default())?,
+            };
+            if ids.is_empty() {
+                bail!("There is nothing here to remove.");
+            }
+            let tx = c.transaction()?;
+            for sid in &ids {
+                tx.execute("INSERT OR IGNORE INTO asked_here VALUES(?1)", [sid])?;
+            }
+            tx.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&NewRequest::Remove { ids: ids.clone() })?])?;
+            tx.commit()?;
             e.ring();
-            Value::Null
+            json!(ids.len())
         }
         "new_computer" => getback::new_computer(e, c)?,
         "put_all_back" => json!(getback::put_all_back(e, c)?),
@@ -1234,6 +1340,12 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             let p = if let Some(f) = a["file"].as_i64() {
                 let (d, r): (String, String) = c.query_row("SELECT d.path,f.rel FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=?1", [f], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 PathBuf::from(d).join(r)
+            } else if let Some(id) = a["folder"].as_str() {
+                index::folder(c, id)?.path
+            } else if let Some(p) = a["found"].as_str() {
+                // only what the search itself has found
+                let v: Vec<Finding> = index::get(c, "findings")?.unwrap_or_default();
+                v.into_iter().find(|f| f.path == p && !matches!(f.kind.as_str(), "google" | "phone")).map(|f| PathBuf::from(f.path)).ok_or_else(|| anyhow!("Nothing to open."))?
             } else {
                 // only the place where things were just put
                 PathBuf::from(index::get::<Value>(c, "got")?.and_then(|g| g["open"].as_str().map(String::from)).ok_or_else(|| anyhow!("Nothing to open."))?)
@@ -1245,7 +1357,7 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
 }
 
 fn join(e: &Arc<Inner>, link: &str) -> Result<Value> {
-    let (url, code) = net::parse_invite(link).ok_or_else(|| anyhow!("That does not look like an invitation. It is the link in the message you were sent."))?;
+    let (url, code) = net::parse_invite(link).ok_or_else(|| anyhow!("That does not look like an invitation. Paste the link from your message, or type the address and then the four words."))?;
     let (id, j) = net::join(&url, &code)?;
     save_identity(&e.dir, &id)?;
     let c = e.db.lock().unwrap();
@@ -1267,6 +1379,72 @@ fn join(e: &Arc<Inner>, link: &str) -> Result<Value> {
     e.changed();
     e.ring();
     Ok(json!({"person": j.person, "waiting": j.waiting}))
+}
+
+/// What is known about phones right now: iCloud's folder if it holds
+/// something, and whatever is plugged in.
+fn phone_state(e: &Inner) -> Value {
+    let watched: Vec<PathBuf> = index::folders(&e.db.lock().unwrap()).unwrap_or_default().into_iter().map(|f| f.path).collect();
+    let icloud = e.places().icloud().filter(|p| walkdir::WalkDir::new(p).max_depth(4).into_iter().flatten().any(|x| x.file_type().is_file() && reliquary_common::kinds::Kind::of(&x.file_name().to_string_lossy()).is_visual()));
+    json!({
+        "windows": cfg!(windows),
+        "icloud": icloud.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        "icloud_watched": icloud.is_some_and(|p| watched.contains(&p)),
+        "phones": crate::phone::find(&[]).into_iter().map(|f| { let n = f.name.trim_start_matches("Photos on ").to_string(); json!({"name": n, "folder": crate::phone::folder_name(&n), "phone": f}) }).collect::<Vec<_>>(),
+    })
+}
+
+/// Ask the organiser for help. The report says how the app is doing and names
+/// folders, never files.
+fn tell(e: &Inner, words: &str) -> Result<Value> {
+    use std::fmt::Write as _;
+    let st = status(e, &*e.db.lock().unwrap())?;
+    let mut r = format!("Version {} on {}. {}\n", reliquary_common::VERSION, platform::os_name(), st["tray"]["text"].as_str().unwrap_or(""));
+    for b in st["banners"].as_array().into_iter().flatten() {
+        let _ = writeln!(r, "Shown to them: {}", b["title"].as_str().unwrap_or(""));
+    }
+    for f in st["folders"].as_array().into_iter().flatten() {
+        let n = |k: &str| f[k].as_u64().unwrap_or(0);
+        let _ = writeln!(
+            r, "Folder \"{}\": {} safe, {} waiting for their OK, {} held back, {} skipped, {} unreadable, {} still in the cloud{}{}",
+            f["name"].as_str().unwrap_or(""), n("already"), n("pending"), n("held"), n("skipped"), n("unreadable"), n("cloud"),
+            if f["connected"] == true { "" } else { ", cannot be found" }, if f["auto"] == true { ", adds without asking" } else { "" }
+        );
+    }
+    let (net, troubles) = {
+        let l = e.live.lock().unwrap();
+        (l.net.clone(), l.troubles.clone())
+    };
+    let _ = writeln!(r, "Free space: {}", reliquary_common::human_size(platform::free_space(&e.dir)));
+    for (at, kind, n) in troubles {
+        let _ = writeln!(r, "Trouble: {kind}, {n} time(s), last at {}", chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().format("%Y-%m-%d %H:%M UTC"));
+    }
+    net.ok_or_else(|| anyhow!("This computer is not connected to the family archive."))?.help(&reliquary_common::api::Help { words: words.into(), report: r })?;
+    Ok(Value::Null)
+}
+
+/// A watched folder has been moved or renamed, and the person says where it
+/// is now. Everything known about its files stays as it is.
+fn relocate(e: &Inner, c: &mut Connection, id: &str, to: &Path) -> Result<Value> {
+    let f = index::folder(c, id)?;
+    if let Some(why) = discover::refuse(&e.places(), to) {
+        bail!("{why}");
+    }
+    if let Some(o) = index::folders(c)?.into_iter().find(|o| o.id != f.id && (to.starts_with(&o.path) || o.path.starts_with(to))) {
+        bail!("That folder is watched already, as \"{}\".", o.name);
+    }
+    let known: Vec<(String, i64)> = c.prepare("SELECT rel,size FROM files WHERE folder=?1 AND state>=5 ORDER BY id LIMIT 300")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let same = known.iter().filter(|(rel, size)| platform::join_rel(to, rel).metadata().is_ok_and(|m| m.len() as i64 == *size)).count();
+    if !known.is_empty() && same == 0 {
+        bail!("That folder does not hold the files of \"{}\". Nothing was changed.", f.name);
+    }
+    let base = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = if f.name == base(&f.path) { base(to) } else { f.name };
+    c.execute("UPDATE folders SET path=?2,name=?3,dev=?4,connected=1,dirty=1 WHERE id=?1", params![id, to.to_string_lossy(), name, platform::device(to)])?;
+    e.scan_later(id, 0);
+    e.changed();
+    e.ring();
+    Ok(json!(name))
 }
 
 fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
@@ -1326,6 +1504,7 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     let org = index::get::<String>(c, "organiser")?.unwrap_or_else(|| "the family organiser".into());
     let state = if l.disconnected { "disconnected" } else if l.net.is_none() { "new" } else if l.waiting { "waiting" } else { "ok" };
     let paused = l.paused_until > t;
+    let (mut safe_all, mut bytes_left) = (0u64, 0u64);
     let mut waiting_n = 0;
     let mut reports = 0;
     let mut sending = (0u64, 0u64);
@@ -1351,6 +1530,8 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
                 lost_drive.get_or_insert(f.name.clone());
             }
             cloud += x.cloud;
+            safe_all += x.already;
+            bytes_left += x.queued_bytes;
             let look = l.scanning.as_ref().filter(|s| s.0 == f.id).map(|s| json!({"done": s.1, "total": s.2}));
             json!({
                 "id": f.id, "name": f.name, "path": f.path, "level": f.level, "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
@@ -1429,18 +1610,19 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     } else if folders.is_empty() {
         ("calm", "Nothing is being watched yet.".into())
     } else {
-        ("calm", "Everything is safe at home.".into())
+        ("calm", "Everything is safe.".into())
     };
     let auto = folders.iter().any(|f| f.auto);
     Ok(json!({
         "rev": e.rev.load(Relaxed), "state": state, "person": word("person"), "organiser": org, "tray": {"k": tray.0, "text": tray.1}, "banners": banners, "folders": fs,
-        "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "stuck": l.offline || l.full || paused || power_pause})),
+        "safe": safe_all, "large": index::get::<bool>(c, "large")?.unwrap_or(false), "checked_at": index::get::<i64>(c, "reached_at")?,
+        "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "secs": bytes_left / send::speed().unwrap_or(1_250_000).max(1), "measured": send::speed().is_some(), "stuck": l.offline || l.full || paused || power_pause})),
         "getting": (getting.1 > 0).then(|| json!({"done": getting.0, "total": getting.1, "stuck": l.offline})),
         "got": index::get::<Value>(c, "got")?, "last_done": index::get::<Value>(c, "last_done")?,
         "finding": l.finding.then_some(l.looked), "importing": l.importing.clone().map(|w| json!({"what": w, "n": l.looked})),
         "found": if index::get::<bool>(c, "findings_new")?.unwrap_or(false) { index::get::<Vec<Finding>>(c, "findings")?.map(|v| v.len()).unwrap_or(0) } else { 0 },
         "vanished": vanished, "paused": paused, "started": index::get::<bool>(c, "started")?.unwrap_or(false), "ask_first": index::get::<bool>(c, "ask_first")?,
-        "returning": have_own && folders.is_empty() && !met, "searched": index::get::<i64>(c, "searched_at")?.is_some(),
+        "returning": have_own && !met && (folders.is_empty() || index::get::<bool>(c, "putting_back")?.unwrap_or(false)), "searched": index::get::<i64>(c, "searched_at")?.is_some(),
         "summary": if auto { send::weekly(c)? } else { None }, "version": reliquary_common::VERSION,
     }))
 }

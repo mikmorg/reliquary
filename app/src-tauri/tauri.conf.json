@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Reliquary",
+  "productName": "Family archive",
   "identifier": "app.reliquary.family",
   "build": { "frontendDist": "../ui" },
   "app": {
@@ -16,7 +16,7 @@
     "targets": ["nsis", "appimage", "deb"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
     "category": "Utility",
-    "shortDescription": "Keeps the family's photos, videos and papers safe at home",
+    "shortDescription": "Keeps the family's photos, videos and papers safe",
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": { "installMode": "currentUser", "installerHooks": "windows/hooks.nsh" }

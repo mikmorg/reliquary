@@ -46,10 +46,10 @@ try {
     fs.writeFileSync(p, Buffer.concat([fs.readFileSync(path.join(root, 'app/src-tauri/icons/icon.png')), Buffer.from(`${i}`)]));
     fs.utimesSync(p, old, old);
   }
-  const code = admin('invite', 'Maria').match(/\/join\/(\w+)/)[1];
+  const code = admin('invite', 'Maria').match(/\/join\/([\w-]+)/)[1];
   const env = {
     ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local/share'), XDG_CACHE_HOME: path.join(home, '.cache'),
-    RELIQUARY_APP_DATA: path.join(tmp, 'app'), APPIMAGE: `/x/Reliquary (${code}@127.0.0.1=${port}).AppImage`, TAURI_WEBVIEW_AUTOMATION: 'true', GDK_BACKEND: 'x11', WEBKIT_DISABLE_COMPOSITING_MODE: '1',
+    RELIQUARY_APP_DATA: path.join(tmp, 'app'), APPIMAGE: `/x/Family archive setup (${code} at 127.0.0.1=${port}).AppImage`, TAURI_WEBVIEW_AUTOMATION: 'true', GDK_BACKEND: 'x11', WEBKIT_DISABLE_COMPOSITING_MODE: '1',
   };
   kids.push(spawn('WebKitWebDriver', [`--port=${port + 1}`], { env, stdio: 'ignore' }));
   await until('the driver', () => fetch(`http://127.0.0.1:${port + 1}/status`));
@@ -68,7 +68,7 @@ try {
   await press('Pictures');
   await has('Who should see what is in Pictures?');
   await press('The whole family');
-  await has('here is what would happen');
+  await has('3 items from Pictures will be added');
   await press('Show the folders inside');
   await press('Look inside');
   await press('Open');
@@ -77,7 +77,7 @@ try {
   await press('Back');
   await press('Back to the report');
   await press('Add 3 items');
-  await has('3 items are safe at home');
+  await has('3 items are safe in the family archive');
   await shot('done');
   assert.match(admin('status'), /Maria: 3 items safe/);
   // the page is shut in: no outside addresses, no other commands
