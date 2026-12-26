@@ -1223,3 +1223,256 @@ fn two_people_share_a_computer() {
     let g = ok(&hub, "group", json!({"who": 1, "id": id, "sel": {"sub": "."}}));
     assert_eq!(g["total"], 13);
 }
+
+// ---------------------------------------------------------------- after the code review
+
+/// Two people on one computer, with nothing of theirs watched yet.
+struct Shared {
+    h: Home,
+    root: PathBuf,
+    hub: Option<reliquary_client::hub::Hub>,
+}
+impl Shared {
+    fn new() -> Shared {
+        let h = Home::new();
+        let root = h.d.path().join("shared");
+        for f in ["Pictures", "Documents", "Desktop", "Videos", "Downloads"] {
+            fs::create_dir_all(root.join(f)).unwrap();
+        }
+        let mut s = Shared { h, root, hub: None };
+        s.on();
+        s.ok("join", json!({"link": s.h.invite("Maria", false)}));
+        s.ok("join", json!({"link": s.h.invite("José", false), "second": true}));
+        s
+    }
+    fn on(&mut self) {
+        self.hub = None;
+        self.hub = Some(reliquary_client::hub::Hub::start(&self.root.join("app"), Places::under(&self.root), Tuning { busy: 1, ..quick() }).unwrap());
+    }
+    fn call(&self, w: &str, a: Value) -> Result<Value, String> {
+        self.hub.as_ref().unwrap().call(w, a)
+    }
+    #[track_caller]
+    fn ok(&self, w: &str, a: Value) -> Value {
+        self.call(w, a).unwrap_or_else(|e| panic!("{w}: {e}"))
+    }
+    #[track_caller]
+    fn wait(&self, what: &str, f: impl Fn(&Value) -> bool) -> Value {
+        let t = Instant::now();
+        loop {
+            let s = self.ok("status", json!({}));
+            if f(&s) {
+                return s;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "waited for {what}: {s:#}");
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    #[track_caller]
+    fn add(&self, who: usize, rel: &str, level: &str) -> String {
+        let id = self.ok("add_folder", json!({"who": who, "path": self.root.join(rel), "level": level, "by_hand": true}));
+        self.wait("a report", |s| s["people"][who]["folders"].as_array().unwrap().iter().any(|f| f["id"] == id && f["phase"] == 1));
+        id.as_str().unwrap().into()
+    }
+    #[track_caller]
+    fn agree(&self, who: usize, id: &str) {
+        let r = self.ok("report", json!({"who": who, "id": id}));
+        self.ok("accept", json!({"who": who, "id": id, "as_of": r["as_of"]}));
+        self.wait("all of it to be safe", |s| s["people"][who]["folders"].as_array().unwrap().iter().any(|f| f["id"] == id && f["phase"] == 2 && f["sending"].is_null()));
+    }
+    fn write(&self, rel: &str, body: &[u8]) {
+        write(&self.root.join(rel), body)
+    }
+}
+/// Who has a file of this name in the archive, and who may see it.
+fn at_home(h: &Home, name: &str) -> Vec<(String, String)> {
+    let c = db::open(&h.data).unwrap();
+    c.prepare("SELECT p.name,s.level FROM sightings s JOIN persons p ON p.id=s.person WHERE s.path=?1 OR s.path LIKE '%/'||?1 ORDER BY 1")
+        .unwrap().query_map([name], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+#[test]
+fn a_folder_around_someone_elses_leaves_theirs_out() {
+    let mut s = Shared::new();
+    s.write("Documents/José/diary.docx", b"his alone");
+    s.write("Documents/recipe.docx", b"for everyone");
+    let his = s.add(1, "Documents/José", "personal");
+    s.agree(1, &his);
+    let hers = s.add(0, "Documents", "family");
+    let r = s.ok("report", json!({"who": 0, "id": hers}));
+    assert_eq!((&r["add"], &r["already"]), (&json!(1), &json!(0)), "{r}");
+    s.agree(0, &hers);
+    // it adds by itself, the app is started again, and he stops watching: still his
+    s.ok("set_auto", json!({"who": 0, "id": hers, "on": true}));
+    s.write("Documents/José/second.docx", b"his alone too");
+    s.on();
+    s.ok("stop", json!({"who": 1, "id": his}));
+    s.write("Documents/cake.docx", b"another recipe");
+    let t = Instant::now();
+    while at_home(&s.h, "cake.docx").is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(at_home(&s.h, "diary.docx"), [("José".to_string(), "personal".to_string())]);
+    assert_eq!(at_home(&s.h, "second.docx"), []);
+    // nor by showing the app where a folder has gone
+    let again = s.add(1, "Documents/José", "personal");
+    assert_eq!(again, his, "he can have it watched again");
+    let pics = s.add(0, "Pictures", "family");
+    s.write("Videos/José/clip.mp4", b"clip");
+    s.add(1, "Videos/José", "personal");
+    let e = s.call("relocate", json!({"who": 0, "id": pics, "path": s.root.join("Videos/José")})).unwrap_err();
+    assert!(e.contains("José's things"), "{e}");
+}
+
+fn a_phone(root: &Path, name: &str) -> Value {
+    let dcim = root.join(format!("{name}/DCIM"));
+    fs::create_dir_all(dcim.join("100APPLE")).unwrap();
+    fs::write(dcim.join(format!("100APPLE/{name}.JPG")), name).unwrap();
+    json!({"name": format!("Photos on {name}"), "path": dcim, "place": "", "count": 0, "what": "", "years": "", "level": "family", "kind": "phone"})
+}
+
+#[test]
+fn a_phones_photos_are_for_whom_the_person_said() {
+    let s = Shared::new();
+    s.write("Pictures/a.jpg", b"a");
+    let pics = s.add(0, "Pictures", "family");
+    s.agree(0, &pics);
+    s.ok("set_auto", json!({"who": 0, "id": pics, "on": true}));
+    // hers, only for her, although Pictures is for everyone and adds without asking
+    let to = s.ok("copy_phone", json!({"who": 0, "level": "personal", "phone": a_phone(&s.root, "one")}));
+    assert_eq!(to, "Pictures › From one");
+    let st = s.wait("a report of its own", |s| s["people"][0]["folders"].as_array().unwrap().iter().any(|f| f["name"] == "From one" && f["phase"] == 1));
+    let f = st["people"][0]["folders"].as_array().unwrap().iter().find(|f| f["name"] == "From one").unwrap().clone();
+    assert_eq!((&f["level"], &f["auto"]), (&json!("personal"), &json!(false)));
+    // his does not go into her Pictures at all
+    let to = s.ok("copy_phone", json!({"who": 1, "level": "personal", "phone": a_phone(&s.root, "two")}));
+    assert_eq!(to, "your own folder › From two");
+    s.wait("his report", |s| s["people"][1]["folders"][0]["phase"] == 1);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!((at_home(&s.h, "one.JPG"), at_home(&s.h, "two.JPG")), (vec![], vec![]), "nothing went without a yes");
+    let id = f["id"].as_str().unwrap();
+    s.agree(0, id);
+    assert_eq!(at_home(&s.h, "one.JPG"), [("Maria".to_string(), "personal".to_string())]);
+    // the same phone for the family: a folder beside it, and what was kept back stays so
+    let to = s.ok("copy_phone", json!({"who": 0, "level": "family", "phone": a_phone(&s.root, "one")}));
+    assert_eq!(to, "Pictures › From one (for the family)");
+    // turned down at the report: Pictures does not take it in after all
+    let st = s.wait("that report", |s| s["people"][0]["folders"].as_array().unwrap().iter().any(|f| f["name"] == "From one (for the family)" && f["phase"] == 1));
+    let id = st["people"][0]["folders"].as_array().unwrap().iter().find(|f| f["name"] == "From one (for the family)").unwrap()["id"].clone();
+    s.ok("stop", json!({"who": 0, "id": id}));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(at_home(&s.h, "one.JPG"), [("Maria".to_string(), "personal".to_string())]);
+}
+
+#[test]
+fn an_invitation_never_takes_over_someone_elses_things() {
+    let h = Home::new();
+    let root = h.d.path().join("shared");
+    fs::create_dir_all(root.join("Pictures")).unwrap();
+    write(&root.join("Pictures/hers.jpg"), b"hers");
+    let hub = reliquary_client::hub::Hub::start(&root.join("app"), Places::under(&root), quick()).unwrap();
+    assert!(!hub.is_joined());
+    hub.call("join", json!({"link": h.invite("Maria", false)})).unwrap();
+    assert!(hub.is_joined());
+    hub.call("add_folder", json!({"path": root.join("Pictures"), "level": "personal", "by_hand": true})).unwrap();
+    let name = db::open(&h.data).unwrap().query_row("SELECT name FROM computers", [], |r| r.get::<_, String>(0)).unwrap();
+    admin::disconnect(&h.data, "Maria", &name).unwrap();
+    let until = |what: &str, f: &dyn Fn(&Value) -> bool| {
+        let t = Instant::now();
+        while !f(&hub.call("status", json!({})).unwrap()) {
+            assert!(t.elapsed() < Duration::from_secs(20), "waited for {what}");
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    };
+    until("the disconnection", &|s| s["state"] == "disconnected");
+    let his = h.invite("José", false);
+    let r = hub.call("join", json!({"link": his})).unwrap();
+    assert_eq!(r["second"]["name"], "José", "he is asked about, not put in her place");
+    hub.call("join", json!({"link": his, "second": true})).unwrap();
+    let s = hub.call("status", json!({})).unwrap();
+    assert_eq!((&s["people"][0]["person"], &s["people"][1]["person"]), (&json!("Maria"), &json!("José")));
+    assert_eq!((s["people"][0]["folders"].as_array().unwrap().len(), s["people"][1]["folders"].as_array().unwrap().len()), (1, 0));
+    // her own new invitation is for her
+    hub.call("join", json!({"link": h.invite("Maria", true)})).unwrap();
+    let s = hub.call("status", json!({})).unwrap();
+    assert_eq!((&s["people"][0]["person"], &s["people"][0]["state"], s["people"].as_array().unwrap().len()), (&json!("Maria"), &json!("waiting"), 2));
+}
+
+#[test]
+fn what_is_found_is_offered_once_and_every_answer_counts() {
+    let s = Shared::new();
+    for i in 0..2 {
+        s.ok("started", json!({"who": i}));
+    }
+    fs::write(s.root.join("Downloads/takeout-1-001.zip"), b"not a zip at all").unwrap();
+    let st = s.wait("the export", |s| s["people"][0]["found"] == 1);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(st["people"][1]["found"], 0, "one of them is asked, and says whose it is");
+    assert_eq!(s.ok("status", json!({}))["people"][1]["found"], 0);
+    let f = s.ok("findings", json!({}));
+    s.ok("answer", json!({"who": 0, "ask_first": true, "answers": [{"path": f[0]["path"], "choice": "personal", "who": 1}]}));
+    s.wait("a word about the damage", |s| s["people"][1]["banners"].as_array().unwrap().iter().any(|b| b["id"] == "trouble"));
+    // not offered over and over, and no empty folder is left on the screen
+    std::thread::sleep(Duration::from_millis(3500));
+    let st = s.ok("status", json!({}));
+    assert_eq!((&st["people"][0]["found"], &st["people"][1]["found"], &st["people"][1]["folders"]), (&json!(0), &json!(0), &json!([])));
+    // a list that was made for him is answered from his list
+    for i in 0..13 {
+        s.write(&format!("Pictures/{i}.jpg"), &[i as u8; 30_000]);
+    }
+    s.ok("find", json!({"who": 1}));
+    s.wait("his search", |s| s["people"][1]["finding"].is_null() && s["people"][1]["found"].as_u64() > Some(0));
+    s.ok("answer", json!({"who": 1, "ask_first": true, "answers": [{"path": s.root.join("Pictures"), "choice": "personal", "who": 1}]}));
+    s.wait("his folder", |s| s["people"][1]["folders"][0]["name"] == "Pictures");
+}
+
+/// An export is not offered again while it is being unpacked.
+#[test]
+fn an_export_being_unpacked_is_not_offered_again() {
+    let h = Home::new();
+    let mut pc = h.pc("Maria");
+    pc.on_with(Tuning { busy: 1, ..quick() });
+    pc.ok("join", json!({"link": h.invite("Maria", false)}));
+    pc.ok("started", json!({}));
+    export(&pc);
+    pc.wait("it to be offered", |s| s["found"] == 1);
+    let f = pc.ok("findings", json!({}));
+    let e = &pc.e.as_ref().unwrap().inner;
+    // as it is in the middle of a long one
+    let v: Vec<PathBuf> = f[0]["path"].as_str().unwrap().lines().map(PathBuf::from).collect();
+    e.progress(|l| l.busy.extend(v.clone()));
+    let c = reliquary_client::index::open(&pc.root.join("app")).unwrap();
+    assert!(reliquary_client::takeout::find(&Places::under(&pc.root), &reliquary_client::discover::not_offered(e, &c).unwrap()).is_empty());
+    reliquary_client::index::put(&c, "findings", &json!([])).unwrap();
+    std::thread::sleep(Duration::from_millis(3000));
+    assert_eq!(pc.ok("findings", json!({})), json!([]));
+    let r = pc.call("answer", json!({"findings": f, "answers": [{"path": f[0]["path"], "choice": "family"}]}));
+    assert!(r.unwrap_err().contains("being copied already"));
+    e.progress(|l| l.busy.clear());
+}
+
+#[test]
+fn the_clock_speaks_for_both() {
+    let s = Shared::new();
+    s.write("Pictures/a.jpg", b"a");
+    s.write("Documents/b.pdf", b"b");
+    let a = s.add(0, "Pictures", "family");
+    let b = s.add(1, "Documents", "personal");
+    s.agree(0, &a);
+    assert_ne!(s.ok("status", json!({}))["tray"]["text"], "Everything is safe.", "his report is waiting");
+    s.agree(1, &b);
+    s.wait("calm", |s| s["tray"]["text"] == "Everything is safe.");
+    // new things of his, looked at only after a while
+    fs::write(s.root.join("Documents/new.pdf"), b"new").unwrap();
+    let mut said = vec![];
+    s.wait("his new one to wait", |s| {
+        if s["people"][1]["fresh"].as_u64() > Some(0) {
+            assert_eq!(s["tray"]["text"], "Looking at 1 new item. The rest is safe.");
+        }
+        s["people"][1]["folders"][0]["pending"] == 1
+    });
+    said.push(s.ok("status", json!({}))["tray"]["text"].clone());
+    assert_eq!(said, ["1 new item is waiting for your OK."]);
+}

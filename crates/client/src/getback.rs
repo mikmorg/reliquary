@@ -575,13 +575,15 @@ fn fetch(e: &Inner, net: &crate::net::Net, hash: &str, size: u64, mtime: i64, de
 /// Where an old folder goes on this computer.
 fn new_place(e: &Inner, f: &OwnFolder) -> (PathBuf, bool) {
     let places = e.places();
-    match f.settings["place"].as_str().and_then(|s| crate::discover::find_place(&places, s)) {
+    let (p, same) = match f.settings["place"].as_str().and_then(|s| crate::discover::find_place(&places, s)) {
         Some(p) => (p, true),
         None => {
             let base = if f.level == Level::Personal { &places.documents } else { &places.pictures };
             (base.join(platform::clean_name(&f.name)), false)
         }
-    }
+    };
+    // someone else on this computer has that folder already
+    if e.whose(&p).is_some() { (places.home.join(platform::clean_name(&format!("{} from the archive", f.name))), false) } else { (p, same) }
 }
 
 pub fn new_computer(e: &Inner, c: &Connection) -> Result<Value> {
@@ -597,7 +599,8 @@ pub fn new_computer(e: &Inner, c: &Connection) -> Result<Value> {
             if !cloud {
                 total += n;
             }
-            let into = if f.level == Level::Personal { "Documents" } else { "Pictures" };
+            let places = e.places();
+            let into = if p.starts_with(&places.documents) { "Documents" } else if p.starts_with(&places.pictures) { "Pictures" } else { "a folder of its own" };
             Some(json!({"name": f.name, "n": n, "cloud": cloud, "same": same, "old": f.path, "into": into, "path": p.to_string_lossy()}))
         })
         .collect();

@@ -45,7 +45,7 @@ impl Hub {
     fn engine(&self, n: usize) -> anyhow::Result<Engine> {
         let mut t = self.tune.clone();
         if n > 0 {
-            t.research = i64::MAX / 2; // one of them looking for new things is enough
+            t.looks = false;
         }
         Engine::start(&dir_of(&self.dir, n), self.places.clone(), t)
     }
@@ -62,9 +62,16 @@ impl Hub {
         if v.len() < 2 {
             return;
         }
-        let have: Vec<(Vec<PathBuf>, String)> = v.iter().map(|e| (e.watched(), e.person().unwrap_or_default())).collect();
+        let have: Vec<_> = v.iter().map(|e| e.theirs()).collect();
+        let dealt: Vec<_> = v.iter().map(|e| e.dealt()).collect();
         for (i, e) in v.iter().enumerate() {
-            e.set_others(have.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, (w, n))| w.iter().map(|p| (p.clone(), n.clone()))).collect());
+            let mut d = crate::engine::Dealt::default();
+            for (_, x) in dealt.iter().enumerate().filter(|(j, _)| *j != i) {
+                d.done.extend(x.done.iter().cloned());
+                d.failed.extend(x.failed.iter().cloned());
+            }
+            e.set_dealt(d);
+            e.set_others(have.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, w)| w.clone()).collect());
         }
     }
 
@@ -76,14 +83,23 @@ impl Hub {
                 let v = self.all();
                 let mut s = v[0].call("status", json!({}))?;
                 if v.len() > 1 {
+                    // what was added on another thread, such as a copy from a phone
+                    self.introduce();
                     let mut each = vec![s.clone()];
                     for e in &v[1..] {
                         each.push(e.call("status", json!({}))?);
                     }
                     // the icon by the clock speaks for everyone: the most pressing first
                     let rank = |s: &Value| ["warning", "wait", "paused", "moving", "calm"].iter().position(|k| s["tray"]["k"] == *k).unwrap_or(9);
-                    if let Some(x) = each.iter().min_by_key(|s| rank(s)) {
+                    let fresh = |s: &Value| s["fresh"].as_u64().unwrap_or(0);
+                    // of those with nothing pressing: who has something new, then who has anything
+                    let calm = |s: &Value| if fresh(s) > 0 { 0 } else if s["folders"].as_array().is_some_and(|f| !f.is_empty()) { 1 } else { 2 };
+                    if let Some(x) = each.iter().min_by_key(|s| (rank(s), calm(s))) {
                         s["tray"] = x["tray"].clone();
+                    }
+                    let new: u64 = each.iter().map(fresh).sum();
+                    if s["tray"]["k"] == "calm" && new > 0 {
+                        s["tray"]["text"] = json!(crate::engine::looking_at(new));
                     }
                     s["people"] = json!(each);
                 }
@@ -103,20 +119,24 @@ impl Hub {
             "answer" if self.all().len() > 1 => {
                 // each found collection says whose it is
                 let v = self.all();
-                let found = v[0].call("findings", json!({}))?;
+                // the list is the one of whoever was shown it
+                let shown = (a["who"].as_u64().unwrap_or(0) as usize).min(v.len() - 1);
+                let found = v[shown].call("findings", json!({}))?;
                 let list = a["answers"].as_array().cloned().unwrap_or_default();
                 for (i, e) in v.iter().enumerate() {
-                    let mine: Vec<&Value> = list.iter().filter(|x| x["who"].as_u64().unwrap_or(0) as usize == i || (i == 0 && x["choice"] == "no")).collect();
-                    if i == 0 || !mine.is_empty() {
+                    let mine: Vec<&Value> = list.iter().filter(|x| x["who"].as_u64().unwrap_or(0) as usize == i || (i == shown && x["choice"] == "no")).collect();
+                    if i == shown || !mine.is_empty() {
                         e.call("answer", json!({"answers": mine, "ask_first": a["ask_first"], "findings": found}))?;
                     }
                     self.introduce();
                 }
                 Ok(Value::Null)
             }
-            "find" | "add_folder" | "usual_places" | "relocate" => {
+            "find" | "add_folder" | "usual_places" | "relocate" | "copy_phone" | "phone" | "new_computer" | "put_all_back" | "stop" => {
                 self.introduce();
-                self.of(&a).call(what, a)
+                let r = self.of(&a).call(what, a);
+                self.introduce();
+                r
             }
             _ => self.of(&a).call(what, a),
         }
@@ -126,7 +146,9 @@ impl Hub {
         let _one = self.joining.lock().unwrap();
         let link = a["link"].as_str().unwrap_or("");
         let v = self.all();
-        if !v[0].is_connected() {
+        // Nobody is here yet. Once somebody is, even if this computer has been
+        // disconnected, an invitation is first asked whom it is for.
+        if v[0].person().is_none() {
             let r = v[0].call("join", a.clone())?;
             self.remember(link);
             return Ok(r);
@@ -198,6 +220,10 @@ impl Hub {
         for e in self.all() {
             e.note_update_failing(failing);
         }
+    }
+    /// Is anybody here yet?
+    pub fn is_joined(&self) -> bool {
+        self.all()[0].person().is_some()
     }
     pub fn server(&self) -> Option<String> {
         self.all()[0].server()

@@ -217,13 +217,24 @@ fn tally(e: &Inner, rules: &Rules, root: &Path, leave: &[PathBuf]) -> Tally {
     t
 }
 
+/// What the person said no to, and what is being copied at this moment.
+pub fn not_offered(e: &Inner, c: &Connection) -> Result<Vec<String>> {
+    let mut v: Vec<String> = c.prepare("SELECT path FROM declined")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    v.extend(index::get::<Vec<String>>(c, "google_done")?.unwrap_or_default());
+    e.progress(|l| {
+        v.extend(l.busy.iter().map(|p| p.to_string_lossy().into_owned()));
+        v.extend(l.dealt.done.iter().cloned());
+    });
+    Ok(v)
+}
+
 /// Look in the usual places and on other drives. Leaves out what is watched
 /// already and, unless `again`, what the person said no to.
 pub fn search(e: &Inner, c: &Connection) -> Result<Vec<Finding>> {
     let rules = e.rules();
     let places = e.places();
-    let watched: Vec<PathBuf> = index::folders(c)?.into_iter().map(|f| f.path).chain(e.others().into_iter().map(|o| o.0)).collect();
-    let declined: Vec<String> = c.prepare("SELECT path FROM declined")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let watched: Vec<PathBuf> = index::folders(c)?.into_iter().map(|f| f.path).chain(e.others().into_iter().map(|o| o.path)).collect();
+    let declined = not_offered(e, c)?;
     let wanted = |p: &Path| !watched.iter().any(|w| p.starts_with(w)) && !declined.contains(&p.to_string_lossy().into_owned());
     let icloud = places.icloud();
     let mut leave = watched.clone();

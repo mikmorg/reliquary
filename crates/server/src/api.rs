@@ -39,11 +39,13 @@ struct Guesses {
     left: f64,
     at: std::time::Instant,
     wrong_today: (i64, u32),
+    /// The day on which the organiser was last told about it.
+    said: i64,
 }
 const TRIES: f64 = 10.0;
 impl Default for Guesses {
     fn default() -> Self {
-        Guesses { left: TRIES * 6.0, at: std::time::Instant::now(), wrong_today: (0, 0) }
+        Guesses { left: TRIES * 6.0, at: std::time::Instant::now(), wrong_today: (0, 0), said: 0 }
     }
 }
 
@@ -217,7 +219,8 @@ fn may_guess(app: &App) -> R<()> {
     g.left -= 1.0;
     Ok(())
 }
-/// Nobody mistypes this often. Say so, once a day.
+/// Nobody mistypes this often. Say so, once a day. Not inside a transaction
+/// that is given up afterwards: the word would be lost with it.
 fn wrong_guess(app: &App, c: &Connection) -> anyhow::Result<()> {
     let mut g = app.guesses.lock().unwrap();
     let day = now() / 86400;
@@ -225,8 +228,9 @@ fn wrong_guess(app: &App, c: &Connection) -> anyhow::Result<()> {
         g.wrong_today = (day, 0);
     }
     g.wrong_today.1 += 1;
-    if g.wrong_today.1 == 500 {
+    if g.wrong_today.1 >= 500 && g.said != day {
         db::news(c, "guessing", true, 86400, "Someone is guessing at invitations\n\n500 wrong ones were tried today. Four words cannot be guessed at the speed this server allows, so nothing is lost. If you would rather be sure, invite people only when they are ready to join.")?;
+        g.said = day;
     }
     Ok(())
 }
@@ -237,7 +241,14 @@ pub fn esc(s: &str) -> String {
 
 /// Whom an unused invitation is for. Call `may_guess` first.
 fn invite(app: &App, c: &Connection, code: &str) -> R<Option<(i64, String, i64)>> {
-    let r = match invite_words(code) {
+    let r = look_up(c, code)?;
+    if r.is_none() {
+        wrong_guess(app, c)?;
+    }
+    Ok(r)
+}
+fn look_up(c: &Connection, code: &str) -> R<Option<(i64, String, i64)>> {
+    Ok(match invite_words(code) {
         Some(w) => c
             .query_row(
                 "SELECT i.person,p.name,i.expires FROM invites i JOIN persons p ON p.id=i.person WHERE code_hash=?1 AND used IS NULL AND expires>?2",
@@ -246,11 +257,7 @@ fn invite(app: &App, c: &Connection, code: &str) -> R<Option<(i64, String, i64)>
             )
             .optional()?,
         None => None,
-    };
-    if r.is_none() {
-        wrong_guess(app, c)?;
-    }
-    Ok(r)
+    })
 }
 
 async fn invited(State(app): State<App>, UrlPath(code): UrlPath<String>) -> R<Json<Invited>> {
@@ -358,7 +365,9 @@ async fn join(State(app): State<App>, Json(j): Json<Join>) -> R<Json<Joined>> {
     may_guess(&app)?;
     let mut c = app.db.lock().unwrap();
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let Some((person, name, _)) = invite(&app, &tx, &j.code)? else {
+    let Some((person, name, _)) = look_up(&tx, &j.code)? else {
+        drop(tx);
+        wrong_guess(&app, &c)?;
         return Err(Fail(StatusCode::GONE, code::BAD_INVITE, "This invitation has been used or is too old.".into()));
     };
     let t = now();
@@ -647,7 +656,7 @@ async fn request(State(app): State<App>, h: HeaderMap, Json(q): Json<NewRequest>
     let t = now();
     let (kind, folder, ids, text) = match q {
         NewRequest::Remove { ids } => {
-            if ids.is_empty() || ids.len() > 200_000 {
+            if ids.is_empty() || ids.len() > MAX_REMOVE {
                 return Err(bad("Nothing to remove."));
             }
             let mut size = 0i64;
@@ -881,6 +890,22 @@ async fn update_file(State(app): State<App>, UrlPath(name): UrlPath<String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The word about somebody guessing must not be lost with the attempt that
+    /// brings it about.
+    #[test]
+    fn guessing_by_joining_is_reported() {
+        let d = tempfile::tempdir().unwrap();
+        crate::admin::init(d.path(), "http://127.0.0.1:1", "Mike").unwrap();
+        let app = App::open(d.path().into(), Config::load(d.path()).unwrap()).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let count = || app.db.lock().unwrap().query_row("SELECT COUNT(*) FROM news WHERE key='guessing' AND urgent=1", [], |r| r.get::<_, i64>(0)).unwrap();
+        app.guesses.lock().unwrap().wrong_today = (now() / 86400, 498);
+        for want in [0, 1, 1] {
+            let j = Join { code: "river-apple-seven-moon".into(), computer: "x".into(), os: "x".into(), version: "x".into() };
+            assert!(rt.block_on(join(State(app.clone()), Json(j))).is_err());
+            assert_eq!(count(), want);
+        }
+    }
     #[test]
     fn base64_and_versions() {
         assert_eq!(b64("aGVsbG8=").unwrap(), b"hello");

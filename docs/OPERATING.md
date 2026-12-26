@@ -95,7 +95,7 @@ With Docker, `get` can only write inside the data directory: use `--to /var/lib/
 
 ## Trying the whole thing first
 
-`e2e/run.py` plays a family through the system on one machine: the server, a proxy with HTTPS, a mail server and two Linux desktops, each in a container. A program at the mouse and keyboard uses the released app the way a relative would. It needs Docker, Python 3, OpenSSL and 4 GB of free disk, takes about ten minutes, and leaves nothing behind but its container images.
+`e2e/run.py` plays a family through the system on one machine: the server, a proxy with HTTPS, a mail server and two Linux desktops, each in a container. A program at the mouse and keyboard uses the released app the way a relative would. It needs Docker, Python 3, OpenSSL and 4 GB of free disk, takes about ten minutes (more the first time, when it builds the containers), and leaves nothing behind but its container images.
 
 ```bash
 scripts/release.sh 0.2.0 linux

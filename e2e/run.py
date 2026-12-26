@@ -4,6 +4,10 @@
     scripts/release.sh 0.2.0 linux      the app as relatives get it
     e2e/run.py                          about ten minutes; needs Docker and 4 GB of disk
     e2e/run.py --keep                   leaves everything running afterwards
+    e2e/run.py --built                  uses the container images as they are
+
+The images are built first, from the code as it is now. The first time that
+takes some minutes more.
 
 The Linux app is the released one, downloaded by invitation from the server
 through nginx over HTTPS, and used with the mouse and keyboard only. What it
@@ -90,6 +94,8 @@ def set_up():
     E2E.mkdir(parents=True, exist_ok=True)
     check(shutil.disk_usage(E2E).free > 4e9, f"4 GB must be free at {E2E}: the archive calls itself full below 1 GB")
     check((ROOT / "dist/app/Reliquary.AppImage").exists(), "build the app first: scripts/release.sh 0.2.0 linux")
+    # always from the code as it is, never from what an earlier run left
+    if "--built" not in sys.argv: say("Building the server and the two desktops"); dc("--profile", "later", "build")
     for d in ("ca", "server", "maria", "maria2"): shutil.rmtree(E2E / d, ignore_errors=True); (E2E / d).mkdir(parents=True)
     sh(ROOT / "e2e/ca.sh", E2E / "ca")
     own(E2E / "server", 8460)
@@ -279,8 +285,14 @@ def new_computer(maria):
     dc("--profile", "later", "up", "-d", "maria2"); new = Desk("maria2"); new.ready()
     shutil.copy2(ROOT / "dist/app/Reliquary.AppImage", new.home / "Downloads/app.AppImage"); own(new.home / "Downloads", 1000)
     new.start("/home/person/Downloads/app.AppImage")
-    new.see("To begin, use your invitation", 60); new.click("Invitation"); new.write(f"https://archive.family.test {w}"); new.key("Return")
+    new.see("To begin, use your invitation", 60)
+    # she closes it to look for the message, and finds it as it was
+    new.desk("close", "Family archive"); until("the window to go", lambda: "Family archive" not in new.desk("windows"))
+    new.desk("tray", "Open"); new.see("To begin, use your invitation"); new.click("Invitation"); new.write(f"https://archive.family.test {w}"); new.key("Return")
     new.see("Hello, Maria. Nearly there."); new.shot("waiting")
+    new.desk("close", "Family archive"); new.see("It keeps working in the background"); new.click("All right")
+    until("the window to go", lambda: "Family archive" not in new.desk("windows"))
+    new.desk("tray", "Open"); new.see("Hello, Maria. Nearly there.")
     until("the email about it", lambda: any("new computer" in b and "reliquary yes" in b for _, b in mails()), 90)
     check(not any((new.home / d).iterdir().__next__() if any((new.home / d).iterdir()) else False for d in ("Pictures", "Documents")), "it gets nothing yet")
     reliquary("yes", re.search(r"(\d+)\s+Maria has a new computer", reliquary("todo")).group(1))

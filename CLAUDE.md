@@ -23,7 +23,7 @@ xvfb-run -a dbus-run-session bash app/tests/movein.sh          # the released Ap
 scripts/release.sh 0.2.0                        # signed installers for both systems, into dist/app
 ```
 
-**The whole system in Docker:** `e2e/run.py` (needs Docker and `scripts/release.sh 0.2.0 linux`; about ten minutes). Server, HTTPS proxy, mail and two Linux desktops, the released app driven by real mouse and keyboard through the accessibility tree (`e2e/desktop/desk.py`). `--keep` leaves it standing, `--from <act>` carries on from there. `E2E` and `SHOTS` say where its data and pictures go. A thing the driver cannot find by name is usually a thing a screen reader cannot read out either: fix the window, not the driver.
+**The whole system in Docker:** `e2e/run.py` (needs Docker and `scripts/release.sh 0.2.0 linux`; about ten minutes). Server, HTTPS proxy, mail and two Linux desktops, the released app driven by real mouse and keyboard through the accessibility tree (`e2e/desktop/desk.py`). It builds the images from the current code first; `--built` skips that. `--keep` leaves it standing, `--from <act>` carries on from there. `E2E` and `SHOTS` say where its data and pictures go. A thing the driver cannot find by name is usually a thing a screen reader cannot read out either: fix the window, not the driver.
 
 To try it by hand: `cargo run --bin reliquary -- --data /tmp/r init --url http://127.0.0.1:8460 --organiser Me`, then `serve` and `invite`; and `cargo run -p reliquary-devbridge -- /tmp/app /tmp/home app/ui 8470`, where `/tmp/home` stands in for a home directory.
 
@@ -48,6 +48,8 @@ Each has a test; do not weaken one to make a change fit.
 - Held-back names never reach the server.
 - "Everything is safe" is never said while something is new and not yet looked at.
 - A removal the organiser agreed to covers the same folder on all of that person's computers, and nothing else.
+- What was chosen for fewer people is never taken in by a folder around it: not a folder watched by itself, not one that is no longer watched, and not one of someone else on the same computer.
+- An invitation never puts one person in another's place.
 - A computer that joins as someone who already has things gets nothing until the organiser confirms it.
 - Updates are installed only if signed with the key the app was built with.
 

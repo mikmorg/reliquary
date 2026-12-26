@@ -468,7 +468,10 @@ fn main() {
                 // the first time, the window says that the app keeps working,
                 // and how to open it again; pressing × once more also closes it
                 let note = data_dir().join("told-about-tray");
-                if !told.swap(true, Relaxed) && !note.exists() {
+                // before anyone has joined there is nothing that keeps working
+                if !w.app_handle().state::<Eng>().is_joined() {
+                    let _ = w.hide();
+                } else if !told.swap(true, Relaxed) && !note.exists() {
                     let _ = std::fs::write(note, "");
                     let _ = w.app_handle().emit("closing", ());
                 } else {

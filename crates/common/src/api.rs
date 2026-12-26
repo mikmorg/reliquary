@@ -203,6 +203,9 @@ pub struct ApiError {
     pub code: String,
 }
 
+/// So many things can be asked to be removed in one request.
+pub const MAX_REMOVE: usize = 200_000;
+
 pub mod code {
     pub const DISCONNECTED: &str = "disconnected";
     pub const WAITING: &str = "waiting";

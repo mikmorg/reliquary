@@ -106,7 +106,7 @@ async function peek(d, x, ask) {
 const LOAD = {
   findings: async () => {
     const v = await engine.call('findings');
-    return { v, pick: v.map((f) => f.level), own: v.map(() => 0) };
+    return { v, pick: v.map((f) => f.level), own: v.map(() => S.who) };
   },
   places: () => engine.call('usual_places'),
   which: () => engine.call('phone'),
@@ -228,7 +228,7 @@ function headline() {
   } else {
     const sum = (k) => all.reduce((t, s) => t + s.folders.reduce((u, f) => u + f[k], 0), 0);
     const safe = sum('already');
-    const but = [sum('unreadable') && `${items(sum('unreadable'))} could not be read`, sum('cloud') && `${items(sum('cloud'))} ${is(sum('cloud'))} still in iCloud or OneDrive`].filter(Boolean);
+    const but = [sum('unreadable') && `${items(sum('unreadable'))} could not be read`, sum('cloud') && `${items(sum('cloud'))} ${is(sum('cloud'))} still in iCloud or OneDrive`, ...all.flatMap((s) => s.folders.filter((f) => !f.connected).map((f) => `"${esc(f.name)}" is not connected`))].filter(Boolean);
     const when = all[0].checked_at ? ` Last checked ${clock(all[0].checked_at)}.` : '';
     const fresh = sum('fresh');
     // nothing is called safe that has not been looked at yet
@@ -247,7 +247,8 @@ function clock(t) {
 }
 /** How much longer, and that the computer may be switched off. */
 function left(x) {
-  if (x.stuck) return "The archive can't be reached right now. It starts by itself as soon as it can.";
+  if (x.offline) return "The archive can't be reached right now. It starts by itself as soon as it can.";
+  if (x.stuck) return 'Nothing is being sent at the moment. It carries on by itself.';
   const s = x.secs;
   const t = s < 90 ? 'About a minute left.' : s < 5400 ? `About ${Math.round(s / 60)} minutes left.` : s < 129600 ? `About ${Math.round(s / 3600)} hours left.` : `About ${Math.round(s / 86400)} days left.`;
   return `<b>${t}</b> It works whenever this computer is on and connected. You can use the computer as usual and switch it off at night. It carries on by itself.`;
@@ -361,7 +362,7 @@ const SCREENS = {
   cable: () => `${back('Back', 'go', ['which'])}<h2>Plug your phone into this computer</h2><ol class="steps"><li><p>Use the charging cable.</p></li><li><p>Unlock the phone.</p></li><li><p>If the phone asks, tap <b>Trust</b> or <b>Allow</b>.</p></li><li><p>On a phone that is not an iPhone, you may have to choose <b>File transfer</b> in the message about USB.</p></li></ol>
     ${bar(0, 0)}<p class="soft">Looking for a phone…</p><div class="grow"></div>${button('plain mid', 'Not now', 'go', ['home'])}`,
 
-  plugged: () => `${back('Not now', 'go', ['home'])}<h2>Found ${esc(S.a.name)}</h2><p>Copy its photos and videos to this computer?</p><div class="note"><p>They go into <b>Pictures › ${esc(S.a.folder)}</b>. Nothing on the phone is changed or removed. Before anything is sent, you see a report.</p></div><div class="grow"></div>
+  plugged: () => `${back('Not now', 'go', ['home'])}<h2>Found ${esc(S.a.name)}</h2><p>Copy its photos and videos to this computer?</p><div class="note"><p>They get a folder of their own, <b>${esc(S.a.family.into)}</b>. Nothing on the phone is changed or removed. ${S.a.family.auto || S.a.personal.auto ? 'You said before that new photos from this phone are added without asking.' : 'Before anything is sent, you see a report.'}</p></div><div class="grow"></div>
     ${button('big', 'Copy them, to keep for the whole family', 'copyphone', 'family')}${button('plain', `Copy them, only for ${two() ? esc(S.st.person) : 'me'} and ${org()}`, 'copyphone', 'personal')}<p class="soft small">Only photos stored on the phone itself can be copied this way. To add newer ones later, plug the phone in again.</p>`,
 
   android: () => `${back('Back', 'go', ['which'])}<h2>Two ways to bring them in</h2><div class="grow"></div>${button('big', 'With the charging cable<small>Quick. Do it again whenever you want to add newer photos.</small>', 'go', ['cable'])}
@@ -673,6 +674,13 @@ async function search() {
 // ------------------------------------------------------------ what buttons do
 
 const home = () => go('home');
+/** From now on it is about this person. What was chosen or looked at for the
+ *  other one means nothing here. */
+function turnTo(i) {
+  if (i !== S.who) Object.assign(S, { picks: [], q: '', peeked: null });
+  S.who = i;
+  S.st = S.all[i] || S.all[0];
+}
 const DO = {
   go: ([screen, a]) => { S.err = null; return go(screen, a); },
   swap: ([screen, a]) => go(screen, a, true),
@@ -702,7 +710,7 @@ const DO = {
   async notsecond(a) { S.err = null; await engine.call('not_here', { link: a.link }); say(`Nothing was changed. ${a.name}'s invitation still works on another computer.`); return home(); },
   /** With one person here, straight on; with two, first whose it is. */
   whose(next) { return two() ? go('whose', { next }) : DO.person([0, next]); },
-  person([i, next]) { S.err = null; S.who = i; S.st = S.all[i]; if (next === 'which') S.cameFrom = S.screen; return go(next); },
+  person([i, next]) { S.err = null; turnTo(i); if (next === 'which') S.cameFrom = S.screen; return go(next); },
   phoneback() { return S.cameFrom === 'findings' ? go('findings') : home(); },
   whosehelp() { S.err = null; return two() ? go('whose', { next: 'tell' }) : go('tell'); },
   async tell(_, form) {
@@ -710,7 +718,7 @@ const DO = {
     try { await engine.call('tell', { words }); S.err = null; return go('told'); } catch (e) { S.err = `That could not be sent. ${e} You can also call ${S.st.organiser}.`; S.a = { words }; render(); }
   },
   async large(_, el) { await engine.call('set_large', { on: el.checked, who: 0 }); await refresh(); render(); },
-  hide: async () => { await engine.hide(); return home(); },
+  hide: async () => { await engine.hide(); await refresh(); return arrive(); },
   page: (which) => engine.page(which),
   async pause(until) { await engine.call('pause', { until }); await refresh(); render(); },
   async stopsend() {
@@ -729,11 +737,11 @@ const DO = {
   stopask(id) { S.more = id; S.sure = { id, what: 'stop' }; render(); },
   later(id) { S.later.add(id); render(); },
   async addphotos(level) { try { const id = await engine.call('add_folder', { path: S.a.path, level, by_hand: true }); await refresh(); return go('scan', { id }); } catch (e) { say(String(e)); return home(); } },
-  async copyphone(level) { await engine.call('copy_phone', { phone: S.a.phone, level }); await refresh(); say('Copying. You can keep using the phone, but leave it plugged in.'); return home(); },
+  async copyphone(level) { const to = await engine.call('copy_phone', { phone: S.a.phone, level }); await refresh(); say(`Copying to ${to}. You can keep using the phone, but leave it plugged in.`); return home(); },
   async googledone() { await engine.call('google_set'); await refresh(); return home(); },
   async removeall(what) { const n = await engine.call('ask_remove', what); say(`Asked ${S.st.organiser} to remove ${items(n)}.`); S.sure = null; render(); },
   async byhand() { await engine.call('started'); await refresh(); return S.st.folders.length ? home() : go('places'); },
-  async find() { S.who = 0; S.st = S.all[0]; await engine.call('find'); await refresh(); S.wasFinding = true; return go('finding'); },
+  async find() { turnTo(0); await engine.call('find'); await refresh(); S.wasFinding = true; return go('finding'); },
   choose: ([i, k]) => { S.d.pick[i] = k; render(); },
   owner: ([i, k]) => { S.d.own[i] = k; render(); },
   async found() {
@@ -849,7 +857,7 @@ document.addEventListener('error', (e) => {
 async function run(el, form) {
   // on the main screen, things stand under the person they belong to
   const w = el.closest('[data-w]');
-  if (w) { S.who = +w.dataset.w; S.st = S.all[S.who]; }
+  if (w) turnTo(+w.dataset.w);
   S.turn++;
   const what = el.dataset.do;
   const a = el.dataset.a === undefined ? undefined : JSON.parse(el.dataset.a);
@@ -871,6 +879,8 @@ async function refresh() {
   S.all = s.people || [s];
   S.st = S.all[S.who] || S.all[0];
   document.documentElement.classList.toggle('large', !!S.all[0].large);
+  // back again: if it goes missing another time, that is said again
+  for (const f of S.all.flatMap((x) => x.folders)) if (f.connected) S.later.delete(f.id);
   shown = JSON.stringify(S.all);
 }
 
@@ -924,8 +934,7 @@ async function answerNotice() {
   await refresh();
   if (t.about === 'second') { await go('second', t.second); return true; }
   if (S.all[0].state !== 'ok' || (S.screen !== 'home' && S.screen !== 'loading')) return false;
-  S.who = t.who || 0;
-  S.st = S.all[S.who] || S.all[0];
+  turnTo(t.who || 0);
   const id = t.about.replace(/^(waiting|finished)-/, '');
   if (t.about.startsWith('waiting-') && folder(id)?.pending) { await go('report', { id }); return true; }
   if (t.about === 'found' && S.st.found) { await go('findings'); return true; }

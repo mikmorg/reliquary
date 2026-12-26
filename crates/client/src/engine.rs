@@ -34,6 +34,9 @@ pub struct Tuning {
     pub recheck: i64,
     /// Look for new collections.
     pub research: i64,
+    /// Whether it looks for things by itself at all. Of two people on one
+    /// computer, only the first one's does; the answers say whose each thing is.
+    pub looks: bool,
     /// Not reaching the server is only mentioned after this long.
     pub offline_quiet: i64,
     /// At most one notice per this long, and only in the daytime.
@@ -50,7 +53,7 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, offline_quiet: DAY, notice_gap: DAY, busy: 900, large: 50_000_000, often: 7 * DAY, retry: Duration::from_secs(30), mind_power: true }
+        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, looks: true, offline_quiet: DAY, notice_gap: DAY, busy: 900, large: 50_000_000, often: 7 * DAY, retry: Duration::from_secs(30), mind_power: true }
     }
 }
 
@@ -79,11 +82,34 @@ pub struct Live {
     rules: Option<Arc<Rules>>,
     /// The latest kinds of trouble: when last, which, how often in a row.
     troubles: Vec<(i64, String, u32)>,
-    /// Folders that someone else on this computer has given to the archive.
-    others: Vec<(PathBuf, String)>,
+    /// Folders of someone else on this computer. Kept in the index as well, so
+    /// that the first look after a start knows of them already.
+    others: Vec<Other>,
+    /// What is being copied here right now, from where and to where. It is looked
+    /// at when it is complete, and not offered again meanwhile.
+    pub busy: HashSet<PathBuf>,
+    /// Exports that someone else on this computer has dealt with.
+    pub dealt: Dealt,
     /// What this app has just put back. It is whole, so there is no waiting to
     /// see whether somebody is still writing it.
     pub put: HashSet<PathBuf>,
+}
+
+/// What became of exports from Google: unpacked or being so, and tried in vain.
+#[derive(Clone, Default)]
+pub struct Dealt {
+    pub done: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// A folder that belongs to someone else on this computer.
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Other {
+    pub path: PathBuf,
+    pub person: String,
+    /// They no longer have it watched. It is still not swept up with a folder
+    /// around it, but it may be chosen by name.
+    pub stopped: bool,
 }
 
 pub struct Inner {
@@ -157,7 +183,14 @@ impl Inner {
     pub fn places(&self) -> Places {
         self.places.lock().unwrap().clone()
     }
-    pub fn others(&self) -> Vec<(PathBuf, String)> {
+    /// Whose watched folder `p` lies in, when it is someone else's.
+    pub fn whose(&self, p: &Path) -> Option<String> {
+        self.live.lock().unwrap().others.iter().find(|o| !o.stopped && p.starts_with(&o.path)).map(|o| o.person.clone())
+    }
+    pub fn is_busy(&self, p: &Path) -> bool {
+        self.live.lock().unwrap().busy.contains(p)
+    }
+    pub fn others(&self) -> Vec<Other> {
         self.live.lock().unwrap().others.clone()
     }
     /// Is this item still meant to go, or has the person stopped it meanwhile?
@@ -317,6 +350,7 @@ impl Engine {
             offline_since: index::get(&c, "offline_since")?,
             paused_until: index::get(&c, "paused_until")?.unwrap_or(0),
             piece: 8 * 1024 * 1024,
+            others: index::get(&c, "others")?.unwrap_or_default(),
             rules: index::get::<String>(&c, "rules")?.and_then(|t| Rules::parse(&t).ok()).map(Arc::new),
             ..Default::default()
         };
@@ -421,13 +455,36 @@ impl Engine {
         let c = self.inner.db.lock().unwrap();
         take_notice(&self.inner, &c).ok().flatten()
     }
-    /// The folders watched here, so that nobody else on this computer is
-    /// offered them as well.
-    pub fn watched(&self) -> Vec<PathBuf> {
-        index::folders(&self.inner.db.lock().unwrap()).unwrap_or_default().into_iter().map(|f| f.path).collect()
+    /// The folders watched here, now or before, so that they do not become
+    /// part of what someone else on this computer adds.
+    pub fn theirs(&self) -> Vec<Other> {
+        let Some(person) = self.person() else { return vec![] };
+        index::all_folders(&self.inner.db.lock().unwrap()).unwrap_or_default().into_iter().map(|f| Other { path: f.path, person: person.clone(), stopped: f.stopped }).collect()
     }
-    pub fn set_others(&self, v: Vec<(PathBuf, String)>) {
-        self.inner.live.lock().unwrap().others = v;
+    /// Which exports from Google have been dealt with here.
+    pub fn dealt(&self) -> Dealt {
+        let c = self.inner.db.lock().unwrap();
+        let get = |k: &str| index::get::<Vec<String>>(&c, k).ok().flatten().unwrap_or_default();
+        let mut d = Dealt { done: get("google_done"), failed: get("google_failed") };
+        self.inner.progress(|l| d.done.extend(l.busy.iter().map(|p| p.to_string_lossy().into_owned())));
+        d
+    }
+    pub fn set_dealt(&self, d: Dealt) {
+        self.inner.progress(|l| l.dealt = d);
+    }
+    pub fn set_others(&self, v: Vec<Other>) {
+        let e = &self.inner;
+        if e.others() == v {
+            return;
+        }
+        let c = e.db.lock().unwrap();
+        if let Err(x) = index::put(&c, "others", &v) {
+            crate::log(&format!("others: {x:#}"));
+        }
+        e.live.lock().unwrap().others = v.clone();
+        for f in index::folders(&c).unwrap_or_default().iter().filter(|f| v.iter().any(|o| o.path.starts_with(&f.path))) {
+            e.scan_later(&f.id, 0);
+        }
     }
     /// Whose this is, once joined.
     pub fn person(&self) -> Option<String> {
@@ -840,16 +897,19 @@ fn recheck(e: &Inner, c: &mut Connection, folders: &[index::Folder]) -> Result<(
 fn now_and_then(e: &Inner, c: &Connection, t: i64) -> Result<()> {
     if index::get::<bool>(c, "started")?.unwrap_or(false) {
         let last: i64 = index::get(c, "searched_at")?.unwrap_or(0);
-        if last > 0 && t - last > e.tune.research && !e.live.lock().unwrap().finding {
+        if e.tune.looks && last > 0 && t - last > e.tune.research && !e.live.lock().unwrap().finding {
             index::put(c, "searched_at", &t)?;
             find(e, c, true)?;
         }
     }
     // a copy from Google that has just been downloaded
     let looked: i64 = index::get(c, "downloads_at")?.unwrap_or(0);
-    if t - looked >= e.tune.busy && index::get::<bool>(c, "started")?.unwrap_or(false) && !e.live.lock().unwrap().finding {
+    if e.tune.looks && t - looked >= e.tune.busy && index::get::<bool>(c, "started")?.unwrap_or(false) && !e.live.lock().unwrap().finding {
         index::put(c, "downloads_at", &t)?;
-        let declined: Vec<String> = c.prepare("SELECT path FROM declined")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        // one that could not be unpacked is offered again only when asked for
+        let mut declined = discover::not_offered(e, c)?;
+        declined.extend(index::get::<Vec<String>>(c, "google_failed")?.unwrap_or_default());
+        declined.extend(e.live.lock().unwrap().dealt.failed.iter().cloned());
         let mut known: Vec<Finding> = index::get(c, "findings")?.unwrap_or_default();
         for f in takeout::find(&e.places(), &declined) {
             if !known.iter().any(|k| k.path == f.path) {
@@ -981,20 +1041,26 @@ pub fn add_folder(e: &Inner, c: &Connection, path: &Path, name: Option<&str>, le
     if path.starts_with(&e.dir) || e.dir.starts_with(path) && !places.usual().iter().any(|u| u.1 == path) {
         bail!("That folder belongs to this app.");
     }
+    let old: Option<String> = c.query_row("SELECT id FROM folders WHERE path=?1 AND stopped=1", [path.to_string_lossy()], |r| r.get(0)).optional()?;
     for f in index::folders(c)? {
         if f.path == path {
             bail!("\"{}\" is watched already.", f.name);
         }
-        if path.starts_with(&f.path) {
+        // one that had been watched by itself is not covered by the folder around it
+        if path.starts_with(&f.path) && old.is_none() && kind != "icloud" {
             bail!("That folder is part of \"{}\", which is watched already.", f.name);
         }
     }
-    if let Some((_, who)) = e.others().into_iter().find(|(p, _)| path.starts_with(p)) {
+    if let Some(who) = e.whose(path).filter(|_| old.is_none()) {
         bail!("That folder is {who}'s already. A folder belongs to one of you.");
     }
     let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
     let name = name.map(String::from).unwrap_or(shown);
-    let old: Option<String> = c.query_row("SELECT id FROM folders WHERE path=?1 AND stopped=1", [path.to_string_lossy()], |r| r.get(0)).optional()?;
+    watch(e, c, path, &name, level, kind, auto, old)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn watch(e: &Inner, c: &Connection, path: &Path, name: &str, level: Level, kind: &str, auto: bool, old: Option<String>) -> Result<String> {
     let id = old.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     c.execute(
         "INSERT INTO folders(id,name,path,level,auto,kind,dev,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
@@ -1012,36 +1078,91 @@ pub fn add_folder(e: &Inner, c: &Connection, path: &Path, name: Option<&str>, le
     Ok(id)
 }
 
-fn import(e: &Arc<Inner>, f: Finding, level: Level, auto: bool) {
-    on_thread(e, move |e, c| {
-        let (name, word) = if f.kind == "google" { (takeout::FOLDER.to_string(), "Unpacking the Google Photos export") } else { (crate::phone::folder_name(f.name.trim_start_matches("Photos on ")), "Copying photos from the phone") };
-        e.progress(|l| {
-            l.importing = Some(word.into());
-            l.looked = 0;
-        });
-        e.changed();
-        let to = e.places().pictures.join(&name);
-        std::fs::create_dir_all(&to)?;
-        if f.kind == "google" {
-            let v: Vec<PathBuf> = f.path.lines().map(PathBuf::from).collect();
-            takeout::unpack(e, &v, &to)?;
-            // done with these; newer ones are offered again
-            for p in &v {
-                c.execute("INSERT OR IGNORE INTO declined VALUES(?1)", [p.to_string_lossy()])?;
-            }
-        } else {
-            crate::phone::copy(e, &f.path, &to)?;
+/// Where copies from a phone or from Google go: always a folder of their own,
+/// for exactly the people chosen. A folder around it, or one that is kept for
+/// others, never decides who sees them. Also says what is known about it.
+fn import_place(e: &Inner, c: &Connection, name: &str, level: Level) -> Result<(PathBuf, String, Option<index::Folder>)> {
+    let p = e.places();
+    // not into a folder that someone else on this computer has watched
+    let base = if e.whose(&p.pictures.join(name)).is_some() { &p.home } else { &p.pictures };
+    let all = index::all_folders(c)?;
+    let apart = if level == Level::Personal { "not shared" } else { "for the family" };
+    for n in 0.. {
+        let name = match n {
+            0 => name.to_string(),
+            1 => format!("{name} ({apart})"),
+            _ => format!("{name} ({apart} {n})"),
+        };
+        let to = base.join(&name);
+        let was = all.iter().find(|f| f.path == to).cloned();
+        if was.as_ref().is_none_or(|f| f.level == level) && e.whose(&to).is_none() {
+            return Ok((to, name, was));
         }
-        e.progress(|l| l.importing = None);
-        match index::folders(c)?.into_iter().find(|x| to.starts_with(&x.path)) {
-            Some(x) => e.scan_later(&x.id, 0),
-            None => {
-                add_folder(e, c, &to, Some(&name), level, &f.kind, auto)?;
-            }
-        }
-        e.changed();
-        Ok(())
+    }
+    unreachable!()
+}
+/// "Pictures › From Maria's iPhone"
+fn shown_place(e: &Inner, to: &Path, name: &str) -> String {
+    if to.starts_with(&e.places().pictures) { format!("Pictures › {name}") } else { format!("your own folder › {name}") }
+}
+
+/// Copy from a phone or unpack an export, and watch the result. It is watched
+/// before the first file arrives, so that it never counts as part of a folder
+/// around it, and looked at once it is complete.
+fn import(e: &Arc<Inner>, c: &Connection, f: Finding, level: Level, auto: bool) -> Result<String> {
+    let google = f.kind == "google";
+    let (name, word) = if google { (takeout::FOLDER.to_string(), "Unpacking the Google Photos export") } else { (crate::phone::folder_name(f.name.trim_start_matches("Photos on ")), "Copying photos from the phone") };
+    let (to, name, was) = import_place(e, c, &name, level)?;
+    let from: Vec<PathBuf> = f.path.lines().map(PathBuf::from).collect();
+    if e.is_busy(&to) || from.iter().any(|p| e.is_busy(p)) {
+        bail!("That is being copied already.");
+    }
+    std::fs::create_dir_all(&to)?;
+    e.progress(|l| {
+        l.importing = Some(word.into());
+        l.looked = 0;
+        l.busy.insert(to.clone());
+        l.busy.extend(from.iter().cloned());
     });
+    let shown = shown_place(e, &to, &name);
+    let fresh = was.as_ref().is_none_or(|w| w.stopped);
+    let id = match was {
+        Some(w) if !w.stopped => w.id,
+        w => match watch(e, c, &to, &name, level, &f.kind, auto, w.map(|w| w.id)) {
+            Ok(id) => id,
+            Err(x) => {
+                e.progress(|l| {
+                    l.importing = None;
+                    l.busy.retain(|p| *p != to && !from.contains(p));
+                });
+                return Err(x);
+            }
+        },
+    };
+    e.changed();
+    on_thread(e, move |e, c| {
+        let r = if google { takeout::unpack(e, &from, &to) } else { crate::phone::copy(e, &f.path, &to) };
+        if google {
+            // done with these, or given up on them; newer ones are offered again
+            let k = if r.is_ok() { "google_done" } else { "google_failed" };
+            let mut v: Vec<String> = index::get(c, k)?.unwrap_or_default();
+            v.extend(from.iter().map(|p| p.to_string_lossy().into_owned()));
+            index::put(c, k, &v)?;
+        }
+        e.progress(|l| {
+            l.importing = None;
+            l.busy.retain(|p| *p != to && !from.contains(p));
+        });
+        let empty = !walkdir::WalkDir::new(&to).into_iter().flatten().any(|x| x.file_type().is_file());
+        if r.is_err() && fresh && empty {
+            c.execute("DELETE FROM folders WHERE id=?1 AND phase=0", [&id])?;
+        } else {
+            e.scan_later(&id, 0);
+        }
+        e.changed();
+        r.map(|_| ())
+    });
+    Ok(shown)
 }
 
 fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
@@ -1107,24 +1228,23 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             index::put(c, "findings", &Vec::<Finding>::new())?;
             index::put(c, "started", &true)?;
             for (f, l) in imports {
-                import(e, f, l, auto);
+                import(e, c, f, l, auto)?;
             }
             Value::Null
         }
         "usual_places" => {
             let w: Vec<PathBuf> = index::folders(c)?.into_iter().map(|f| f.path).collect();
             let p = e.places();
-            let mut v: Vec<Value> = p.usual().iter().filter(|x| x.1.is_dir() && !w.contains(x.1)).map(|x| json!({"name": x.0, "path": x.1})).collect();
-            if let Some(i) = p.icloud().filter(|i| !w.contains(i)) {
+            let mut v: Vec<Value> = p.usual().iter().filter(|x| x.1.is_dir() && !w.contains(x.1) && e.whose(x.1).is_none()).map(|x| json!({"name": x.0, "path": x.1})).collect();
+            if let Some(i) = p.icloud().filter(|i| !w.contains(i) && e.whose(i).is_none()) {
                 v.insert(0, json!({"name": "iPhone photos (iCloud)", "path": i, "kind": "icloud"}));
             }
             json!(v)
         }
         "copy_phone" => {
             let f: Finding = serde_json::from_value(a["phone"].clone())?;
-            import(e, f, Level::parse(s(&a, "level")?), false);
             index::put(c, "started", &true)?;
-            Value::Null
+            json!(import(e, c, f, Level::parse(s(&a, "level")?), false)?)
         }
         "stop_sending" => {
             let id = s(&a, "id")?;
@@ -1281,6 +1401,9 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             tx.execute("DELETE FROM vanished WHERE folder=?1", [&f.id])?;
             if f.phase == phase::WATCHING {
                 tx.execute("UPDATE folders SET stopped=1,dirty=1 WHERE id=?1", [&f.id])?;
+            } else if index::folders(&tx)?.iter().any(|o| o.id != f.id && f.path.starts_with(&o.path)) || e.whose(&f.path).is_some() {
+                // remembered, or the folder around it would take it in after all
+                tx.execute("UPDATE folders SET stopped=1 WHERE id=?1", [&f.id])?;
             } else {
                 tx.execute("DELETE FROM folders WHERE id=?1", [&f.id])?;
             }
@@ -1349,7 +1472,9 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             for sid in &ids {
                 tx.execute("INSERT OR IGNORE INTO asked_here VALUES(?1)", [sid])?;
             }
-            tx.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&NewRequest::Remove { ids: ids.clone() })?])?;
+            for q in removals(&ids) {
+                tx.execute("INSERT INTO outbox(kind,body) VALUES('request',?1)", [serde_json::to_string(&q)?])?;
+            }
             tx.commit()?;
             e.ring();
             json!(ids.len())
@@ -1374,6 +1499,11 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         }
         _ => bail!("I do not know \"{what}\"."),
     })
+}
+
+/// The server takes only so many at once. More than that are several requests.
+fn removals(ids: &[i64]) -> Vec<NewRequest> {
+    ids.chunks(reliquary_common::api::MAX_REMOVE).map(|v| NewRequest::Remove { ids: v.to_vec() }).collect()
 }
 
 fn join(e: &Arc<Inner>, link: &str) -> Result<Value> {
@@ -1410,8 +1540,17 @@ fn phone_state(e: &Inner) -> Value {
         "windows": cfg!(windows),
         "icloud": icloud.as_ref().map(|p| p.to_string_lossy().into_owned()),
         "icloud_watched": icloud.is_some_and(|p| watched.contains(&p)),
-        "phones": crate::phone::find(&[]).into_iter().map(|f| { let n = f.name.trim_start_matches("Photos on ").to_string(); json!({"name": n, "folder": crate::phone::folder_name(&n), "phone": f}) }).collect::<Vec<_>>(),
+        "phones": crate::phone::find(&[]).into_iter().filter(|f| !e.is_busy(Path::new(&f.path))).map(|f| phone_offer(e, f)).collect::<Vec<_>>(),
     })
+}
+
+fn phone_offer(e: &Inner, f: Finding) -> Value {
+    let n = f.name.trim_start_matches("Photos on ").to_string();
+    let folder = crate::phone::folder_name(&n);
+    let c = e.db.lock().unwrap();
+    // for either choice: where it goes, and whether that folder adds without asking
+    let to = |l| import_place(e, &c, &folder, l).map(|(p, name, was)| json!({"into": shown_place(e, &p, &name), "auto": was.is_some_and(|w| !w.stopped && w.auto)})).unwrap_or_default();
+    json!({"name": n, "phone": f, "family": to(Level::Family), "personal": to(Level::Personal)})
 }
 
 /// Ask the organiser for help. The report says how the app is doing and names
@@ -1452,6 +1591,9 @@ fn relocate(e: &Inner, c: &mut Connection, id: &str, to: &Path) -> Result<Value>
     }
     if let Some(o) = index::folders(c)?.into_iter().find(|o| o.id != f.id && (to.starts_with(&o.path) || o.path.starts_with(to))) {
         bail!("That folder is watched already, as \"{}\".", o.name);
+    }
+    if let Some(o) = e.others().into_iter().find(|o| !o.stopped && (to.starts_with(&o.path) || o.path.starts_with(to))) {
+        bail!("{}'s things are in that folder. A folder belongs to one of you.", o.person);
     }
     let known: Vec<(String, i64)> = c.prepare("SELECT rel,size FROM files WHERE folder=?1 AND state>=5 ORDER BY id LIMIT 300")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     let same = known.iter().filter(|(rel, size)| platform::join_rel(to, rel).metadata().is_ok_and(|m| m.len() as i64 == *size)).count();
@@ -1514,6 +1656,10 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
         "changed": es.iter().filter(|x| x.changed && x.tick == Tick::Go).count(), "often": often,
         "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking.saturating_sub(often.len() as u64), "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
     }))
+}
+
+pub(crate) fn looking_at(n: u64) -> String {
+    if n == 1 { "Looking at 1 new item. The rest is safe.".into() } else { format!("Looking at {} new items. The rest is safe.", commas(n)) }
 }
 
 fn status(e: &Inner, c: &Connection) -> Result<Value> {
@@ -1633,15 +1779,15 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     } else if folders.is_empty() {
         ("calm", "Nothing is being watched yet.".into())
     } else if fresh > 0 {
-        ("calm", many(fresh, "Looking at 1 new item. The rest is safe.", "Looking at {} new items. The rest is safe."))
+        ("calm", looking_at(fresh))
     } else {
         ("calm", "Everything is safe.".into())
     };
     let auto = folders.iter().any(|f| f.auto);
     Ok(json!({
         "rev": e.rev.load(Relaxed), "state": state, "person": word("person"), "organiser": org, "tray": {"k": tray.0, "text": tray.1}, "banners": banners, "folders": fs,
-        "safe": safe_all, "large": index::get::<bool>(c, "large")?.unwrap_or(false), "checked_at": index::get::<i64>(c, "reached_at")?,
-        "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "secs": bytes_left / send::speed().unwrap_or(1_250_000).max(1), "measured": send::speed().is_some(), "stuck": l.offline || l.full || paused || power_pause})),
+        "safe": safe_all, "fresh": fresh, "large": index::get::<bool>(c, "large")?.unwrap_or(false), "checked_at": index::get::<i64>(c, "reached_at")?,
+        "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "secs": bytes_left / send::speed().unwrap_or(1_250_000).max(1), "measured": send::speed().is_some(), "stuck": l.offline || l.full || paused || power_pause, "offline": l.offline && !(l.full || paused || power_pause)})),
         "getting": (getting.1 > 0).then(|| json!({"done": getting.0, "total": getting.1, "stuck": l.offline})),
         "got": index::get::<Value>(c, "got")?, "last_done": index::get::<Value>(c, "last_done")?,
         "finding": l.finding.then_some(l.looked), "importing": l.importing.clone().map(|w| json!({"what": w, "n": l.looked})),
@@ -1650,4 +1796,19 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
         "returning": have_own && !met && (folders.is_empty() || index::get::<bool>(c, "putting_back")?.unwrap_or(false)), "searched": index::get::<i64>(c, "searched_at")?.is_some(),
         "summary": if auto { send::weekly(c)? } else { None }, "version": reliquary_common::VERSION,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The server refuses a request for more than it takes at once, and then
+    /// nobody would ever hear of it.
+    #[test]
+    fn a_very_large_removal_is_asked_for_in_parts() {
+        let ids: Vec<i64> = (0..450_001).collect();
+        let v = removals(&ids);
+        let parts: Vec<Vec<i64>> = v.into_iter().map(|q| if let NewRequest::Remove { ids } = q { ids } else { panic!() }).collect();
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [200_000, 200_000, 50_001]);
+        assert_eq!(parts.concat(), ids);
+    }
 }

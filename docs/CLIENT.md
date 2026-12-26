@@ -523,7 +523,7 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 |---|---|
 | **Getting in** | An invitation is an address and four ordinary words ("river apple seven moon"). They can be read out or typed by hand, on the web page or in the app. The page shows pictures of the warnings that will come. The downloaded file carries the words in its name, so usually nothing is typed at all. |
 | **The first line of the main screen** | One sentence that says how things are, and one button when something is needed. |
-| **Photos from your phone** | In the first run and on the main screen: iPhone through iCloud or by cable, other phones by cable or a Google export, one step at a time. |
+| **Photos from your phone** | In the first run and on the main screen: iPhone through iCloud or by cable, other phones by cable or a Google export, one step at a time. What is copied always gets a folder of its own, for exactly the people chosen, even when Pictures around it is kept for the whole family and adds without asking. |
 | **Sending** | How long it will take, that the computer may be switched off, and "Stop, that was a mistake". |
 | **A folder that is gone** | "Can't find the folder. Is it on a drive that is unplugged, or has it been moved or renamed?", with "Show me where it is now". Nothing is sent again. |
 | **Adding without asking** | Moved under "More", and confirmed in one sentence. |
@@ -532,7 +532,7 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 | **Notices** | Clicking one opens what it speaks of. |
 | **Screen readers** | Every sentence on the screen is read out. |
 
-**Two people on one computer.** A person who is alone never sees any of this. When an invitation for someone else is opened, the app asks "Does José use this computer too?". From then on each folder stands under a name, and the app asks whose it is when that matters: adding a folder, getting something back, asking for help. There is no password between the two, and the app says why.
+**Two people on one computer.** A person who is alone never sees any of this. When an invitation for someone else is opened, the app asks "Does José use this computer too?". From then on each folder stands under a name, and the app asks whose it is when that matters: adding a folder, getting something back, asking for help. There is no password between the two, and the app says why. A folder of one that lies inside a folder of the other stays apart: it is left out of the outer one, also after its owner stops watching it.
 
 **"Everything is safe" is said only when it is so.** A file that has just appeared is left alone for three minutes, in case it is still being written. Until then the app says that it is looking at something new. What the app has itself put back is checked at once.
 

@@ -146,6 +146,10 @@ fn folder_row(r: &Row) -> rusqlite::Result<Folder> {
 pub fn folders(c: &Connection) -> Result<Vec<Folder>> {
     Ok(c.prepare_cached(&format!("SELECT {FCOLS} FROM folders WHERE stopped=0 ORDER BY rowid"))?.query_map([], folder_row)?.collect::<Result<_, _>>()?)
 }
+/// The same with those that are no longer watched.
+pub fn all_folders(c: &Connection) -> Result<Vec<Folder>> {
+    Ok(c.prepare_cached(&format!("SELECT {FCOLS} FROM folders ORDER BY rowid"))?.query_map([], folder_row)?.collect::<Result<_, _>>()?)
+}
 pub fn folder(c: &Connection, id: &str) -> Result<Folder> {
     c.query_row(&format!("SELECT {FCOLS} FROM folders WHERE id=?1"), [id], folder_row)
         .optional()?

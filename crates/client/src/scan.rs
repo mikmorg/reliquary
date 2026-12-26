@@ -42,7 +42,7 @@ fn layer(l: Layer) -> &'static str {
 
 pub fn run(e: &Inner, c: &mut Connection, id: &str) -> Result<()> {
     let f = index::folder(c, id)?;
-    if f.stopped {
+    if f.stopped || e.is_busy(&f.path) {
         return Ok(());
     }
     if !connected(c, &f)? {
@@ -73,8 +73,10 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
         let (k, v) = row?;
         old.insert(k, v);
     }
-    // a folder watched in its own right is not also part of the one around it
-    let nested: HashSet<_> = index::folders(c)?.into_iter().filter(|o| o.id != f.id && o.path.starts_with(&f.path)).map(|o| o.path).collect();
+    // a folder watched in its own right is not also part of the one around
+    // it, also when it is no longer watched, and nor is a folder of someone else
+    // who uses this computer: they chose who sees it, and may have chosen fewer
+    let nested: HashSet<_> = index::all_folders(c)?.into_iter().filter(|o| o.id != f.id).map(|o| o.path).chain(e.others().into_iter().map(|o| o.path)).filter(|p| *p != f.path && p.starts_with(&f.path)).collect();
     let t = now();
     let first = f.phase == phase::LOOKING;
     let put = e.put_here(&f.path);
@@ -218,8 +220,10 @@ fn walk(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
         // what is left in `old` is no longer there
         let mut lost = tx.prepare("UPDATE files SET gone=?2 WHERE id=?1 AND gone IS NULL")?;
         let mut drop = tx.prepare("DELETE FROM files WHERE id=?1")?;
-        for o in old.values() {
-            if o.state == st::SAFE {
+        for (rel, o) in &old {
+            // what belongs to a folder of its own now has not gone anywhere
+            let moved = !nested.is_empty() && f.path.join(rel).ancestors().any(|p| nested.contains(p));
+            if o.state == st::SAFE && !moved {
                 lost.execute(params![o.id, t])?;
             } else {
                 drop.execute([o.id])?;

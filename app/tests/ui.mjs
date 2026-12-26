@@ -381,6 +381,40 @@ try {
   await m.b('Ask me first from now on');
   await m.has('New files here wait for your OK');
 
+  // agreed to while paused: that is not a fault of the connection
+  put(path.join(maria, 'Pictures/while paused.png'), Buffer.concat([fs.readFileSync(path.join(root, 'app/src-tauri/icons/icon.png')), Buffer.from('paused')]));
+  await m.has('2 waiting for your OK');
+  await m.b('Pause for an hour');
+  await m.b('Look at them');
+  await m.b('Add 2 items');
+  await m.has('Nothing is being sent at the moment. It carries on by itself.');
+  assert.ok(!(await m.page.locator('#app').innerText()).includes("can't be reached"));
+  await m.b('Back to my folders');
+  await m.b('Resume now');
+  // the other folder has something as well
+  await m.has('1 new item is waiting for your OK');
+  await m.b('Look at it');
+  await m.b('Add 1 item');
+  await m.h('safe in the family archive');
+  await m.b('Done');
+  await m.page.waitForFunction(() => document.querySelector('.state h3')?.innerText === '✓ Everything is safe.');
+
+  // a drive that is put off for later: the first line still does not say that
+  // everything is safe, and says so again when it goes missing another time
+  const first = (t) => m.page.waitForFunction((t) => document.querySelector('.state h3')?.innerText === t, t);
+  const [here, gone] = [path.join(maria, 'My papers'), path.join(maria, 'unplugged')];
+  fs.renameSync(here, gone);
+  await first('Can\'t find the folder "My papers".');
+  await m.b("It's on a drive I'll plug in later");
+  await first('✓ Everything the app can reach is safe.');
+  await m.has('"My papers" is not connected');
+  fs.renameSync(gone, here);
+  await first('✓ Everything is safe.');
+  fs.renameSync(here, gone);
+  await first('Can\'t find the folder "My papers".');
+  fs.renameSync(gone, here);
+  await first('✓ Everything is safe.');
+
   // a second person on this computer
   await m.b('Help');
   await m.page.locator('summary', { hasText: 'Someone else uses this computer too' }).click();
@@ -407,7 +441,15 @@ try {
   await m.b('Get something back');
   await m.h('Whose things?');
   await m.b("Maria's");
-  await m.page.locator('.card', { hasText: 'My papers' }).waitFor();
+  await m.page.locator('.card', { hasText: 'My papers' }).getByRole('button', { name: 'Get all back' }).click();
+  await m.b('Choose something else as well');
+  await m.has('1 thing chosen to get back');
+  await m.b('‹ Back');
+  // what she chose is nothing to him
+  await m.b('Get something back');
+  await m.b("José's");
+  await m.h('Get something back');
+  assert.ok(!(await m.page.locator('#app').innerText()).includes('chosen to get back'));
   await m.b('‹ Back');
   // the app was used for José last, but it is Maria who asks for help
   await m.b('Help');
