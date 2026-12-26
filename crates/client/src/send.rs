@@ -205,15 +205,16 @@ pub fn round(e: &Inner, c: &mut Connection) -> Result<bool, Trouble> {
     let db = |x: anyhow::Error| Trouble::Other(format!("{x:#}"));
     let Some(net) = e.net() else { return Ok(false) };
     push_small(e, &net, c)?;
-    if !e.may_send() {
+    if !e.may_tell() {
         return Ok(false);
     }
+    let full = e.is_full();
     let folder: Option<String> = c
-        .query_row("SELECT q.folder FROM files q JOIN folders f ON f.id=q.folder WHERE q.state=7 AND q.gone IS NULL AND f.stopped=0 AND f.connected=1 ORDER BY f.created,q.id LIMIT 1", [], |r| r.get(0))
+        .query_row("SELECT q.folder FROM files q JOIN folders f ON f.id=q.folder WHERE q.state=7 AND q.gone IS NULL AND f.stopped=0 AND f.connected=1 AND (?1=0 OR q.by IS NOT NULL) ORDER BY f.created,q.id LIMIT 1", [full], |r| r.get(0))
         .optional()
         .map_err(|x| db(x.into()))?;
     let Some(id) = folder else { return Ok(false) };
-    send_some(e, &net, c, &id)?;
+    send_some(e, &net, c, &id, full)?;
     finished(e, c, &id).map_err(db)?;
     Ok(true)
 }
@@ -289,12 +290,13 @@ struct Item {
     mtime: i64,
 }
 
-fn send_some(e: &Inner, net: &Net, c: &mut Connection, folder: &str) -> Result<(), Trouble> {
+/// With `full`, only what the archive is known to hold already is settled.
+fn send_some(e: &Inner, net: &Net, c: &mut Connection, folder: &str, full: bool) -> Result<(), Trouble> {
     let db = |x: rusqlite::Error| Trouble::Other(x.to_string());
     let f = index::folder(c, folder).map_err(|x| Trouble::Other(x.to_string()))?;
     let q: Vec<Item> = c
-        .prepare_cached("SELECT id,rel,hash,size,mtime FROM files WHERE folder=?1 AND state=7 AND held=0 AND gone IS NULL AND hash IS NOT NULL ORDER BY id LIMIT 400")
-        .and_then(|mut s| s.query_map([folder], |r| Ok(Item { id: r.get(0)?, rel: r.get(1)?, hash: r.get(2)?, size: r.get(3)?, mtime: r.get(4)? }))?.collect())
+        .prepare_cached("SELECT id,rel,hash,size,mtime FROM files WHERE folder=?1 AND state=7 AND held=0 AND gone IS NULL AND hash IS NOT NULL AND (?2=0 OR by IS NOT NULL) ORDER BY id LIMIT 400")
+        .and_then(|mut s| s.query_map(params![folder, full], |r| Ok(Item { id: r.get(0)?, rel: r.get(1)?, hash: r.get(2)?, size: r.get(3)?, mtime: r.get(4)? }))?.collect())
         .map_err(db)?;
     let seen = |i: &Item| Seen { path: i.rel.clone(), hash: i.hash.clone(), size: i.size as u64, mtime: i.mtime };
     // first settle everything the archive already holds, in one go
@@ -303,6 +305,13 @@ fn send_some(e: &Inner, net: &Net, c: &mut Connection, folder: &str) -> Result<(
     let safe: HashSet<&String> = a.safe.iter().collect();
     mark_safe(c, q.iter().filter(|i| safe.contains(&i.hash)).map(|i| i.id)).map_err(db)?;
     e.changed();
+    if full {
+        // lost at home since it was asked about: that waits for room like anything new
+        for i in q.iter().filter(|i| !safe.contains(&i.hash)) {
+            c.execute("UPDATE files SET by=NULL WHERE id=?1", [i.id]).map_err(db)?;
+        }
+        return Ok(());
+    }
     let mut once = HashSet::new();
     let todo: Vec<&Item> = q.iter().filter(|i| !safe.contains(&i.hash) && once.insert(&i.hash)).collect();
 

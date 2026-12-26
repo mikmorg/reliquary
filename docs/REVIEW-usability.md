@@ -1,6 +1,6 @@
 # Usability review: Reliquary as a relative meets it
 
-- **Date:** 2026-12-25. **Status:** findings and proposals, nothing built yet. The owner has answered the four questions (section F); the proposals themselves are still for the owner to choose from.
+- **Date:** 2026-12-25. **Status:** built on 2026-12-26, except the code-signing certificate (A2) and a name for the archive chosen by the organiser (B3), which is "Family archive" for everyone. "What happens today" below means before that. How it works now is in `docs/CLIENT.md`, under "After the usability review".
 - **How it was done:** every screen of the built app was looked at as pictures (wide and narrow window), in the order a relative meets them, starting from the invitation message. Each finding below was checked against the app as built.
 - **Who it was read as:** someone like the owner's dad: uses a Windows computer and an iPhone, reads messages on the phone, does not know what a tray icon or a folder path is.
 
@@ -92,4 +92,4 @@ The rule: **a person who is alone on a computer never sees any of this.** No "wh
 2. **C1 to C6.** The screen people see most.
 3. **D and E.** Polishing of steps that already work.
 
-The changed screens for A, B, C, G and parts of D and E are drawn in a clickable mock-up, `docs/mockups/proposed-changes.html` (the owner said yes to drawing them on 2026-12-26; nothing is built). It replaces the earlier prototype for these screens.
+The changed screens for A, B, C, G and parts of D and E are drawn in a clickable mock-up, `docs/mockups/proposed-changes.html` (the owner said yes to drawing them on 2026-12-26, and then to build it). It replaces the earlier prototype for these screens.

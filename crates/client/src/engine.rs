@@ -172,8 +172,15 @@ impl Inner {
         l.piece = (l.piece / 2).max(128 * 1024);
     }
     pub fn may_send(&self) -> bool {
+        self.may_tell() && !self.is_full()
+    }
+    pub fn is_full(&self) -> bool {
+        self.live.lock().unwrap().full
+    }
+    /// Saying "I have this too" takes no room, so it goes on when the archive is full.
+    pub fn may_tell(&self) -> bool {
         let l = self.live.lock().unwrap();
-        !self.stopping() && !l.disconnected && !l.waiting && !l.full && l.paused_until <= now() && !(self.tune.mind_power && (l.power.low_battery || l.power.metered))
+        !self.stopping() && !l.disconnected && !l.waiting && l.paused_until <= now() && !(self.tune.mind_power && (l.power.low_battery || l.power.metered))
     }
     pub fn scan_later(&self, id: &str, secs: i64) {
         let at = now() + secs;

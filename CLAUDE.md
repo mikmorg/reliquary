@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-cargo test                                      # common, server and client; about 40 s
+cargo test                                      # common, server and client; about a minute
 cargo test -p reliquary-client --test family holding_back      # one end-to-end scenario by name
 cargo test -p reliquary-server --test crash     # kill -9 while computers send
 cargo clippy --all-targets
@@ -23,13 +23,15 @@ xvfb-run -a dbus-run-session bash app/tests/movein.sh          # the released Ap
 scripts/release.sh 0.2.0                        # signed installers for both systems, into dist/app
 ```
 
+**The whole system in Docker:** `e2e/run.py` (needs Docker and `scripts/release.sh 0.2.0 linux`; about ten minutes). Server, HTTPS proxy, mail and two Linux desktops, the released app driven by real mouse and keyboard through the accessibility tree (`e2e/desktop/desk.py`). `--keep` leaves it standing, `--from <act>` carries on from there. `E2E` and `SHOTS` say where its data and pictures go. A thing the driver cannot find by name is usually a thing a screen reader cannot read out either: fix the window, not the driver.
+
 To try it by hand: `cargo run --bin reliquary -- --data /tmp/r init --url http://127.0.0.1:8460 --organiser Me`, then `serve` and `invite`; and `cargo run -p reliquary-devbridge -- /tmp/app /tmp/home app/ui 8470`, where `/tmp/home` stands in for a home directory.
 
 `cargo test` and `cargo build` leave out the desktop shell (`app/src-tauri`), which needs WebKitGTK; name it with `-p reliquary-app`.
 
 ## How it fits together
 
-- **`crates/client` is the app; `app/` is a thin shell.** The window calls one function, `Engine::call(what, args)`, and draws the answer. Decisions belong in the engine, where the `family` tests can reach them. The same window runs in the desktop app and in `devbridge`.
+- **`crates/client` is the app; `app/` is a thin shell.** The window calls one function, `Hub::call(what, args)`, and draws the answer. The hub (`hub.rs`) keeps one `Engine` for each person on this computer, nearly always one; `who` in the arguments says whose things are meant. `S.who` in the window is whoever was last acted for, so ask (`whose`) before doing anything in a person's name. Decisions belong in the engine, where the `family` tests can reach them. The same window runs in the desktop app and in `devbridge`.
 - **A file's life** is the `state` column in the client's index (`index::st`): skipped, unreadable, cloud, settling, check, new, known, queued, safe. Whether it is held back is a separate column, because it must survive changes of state. `scan` moves files up to new/known, `send::accept` to queued, and only the server's answer to safe.
 - **Threads:** one looks, one sends, one fetches, one keeps house. Each has its own database connection; `Live` holds what is not stored. Never take the database lock while holding `live`.
 - **The server stores each content once** (`store.rs`), and records in `sightings` who has it, under what name, and who may see it. Content is confirmed only after file, directory and catalogue are flushed.
@@ -44,6 +46,8 @@ Each has a test; do not weaken one to make a change fit.
 - "Safe" is said only after the server has confirmed it. Computers can add, never remove or rewrite.
 - A folder that cannot be reached is "not connected", never "everything was deleted".
 - Held-back names never reach the server.
+- "Everything is safe" is never said while something is new and not yet looked at.
+- A removal the organiser agreed to covers the same folder on all of that person's computers, and nothing else.
 - A computer that joins as someone who already has things gets nothing until the organiser confirms it.
 - Updates are installed only if signed with the key the app was built with.
 

@@ -3,6 +3,7 @@
 - **Status:** Built. The owner's own words are in `docs/BRIEF.md`; details marked "proposed design" were not each confirmed by the owner and can still change. See "Where this stands" at the end.
 - **Phones:** phone apps are deferred indefinitely (they need paid developer accounts). The desktop app also collects phone photos by way of the phone's cloud.
 - **Scope for now:** collection (getting files from a relative's devices) and reconciliation (working out what the archive already holds, what is new and what is skipped). Browsing what the family has shared, and any use of Immich, are set aside until this part is right.
+- **Words:** since the usability review the app is called "Family archive" everywhere, and says "in the family archive" where this text once said "at home", because a relative's home is their own. What else changed is under "After the usability review".
 - **Mock-up:** a clickable prototype of the desktop app exists as a private artifact (link in the session of this date). It shows the first run, the sharing choice, the report and holding back. Example names, folders and numbers only.
 
 ## Aim
@@ -20,7 +21,7 @@ One app that lets a family member put photos, videos and occasional files into t
 3. **What the app skips is explained.** Every file the app skips by itself has a plain reason, and the person can see and change it.
 4. **Holding back is never final.** Anything the person chooses not to send stays on the computer, is not sent, and can be put back at any time.
 5. **No password.** The invitation link signs the device in once and it stays signed in.
-6. **It says what happened.** "Safe at home" is shown only once the home server confirms it holds the file.
+6. **It says what happened.** "Safe" is said only once the home server confirms it holds the file.
 7. **Nothing is lost by accident.** People ask for removal; they cannot delete.
 8. **It always says who will see it.** Each folder is either for the whole family or only for the person and the organiser. The report repeats which, at the moment of agreeing.
 9. **It looks after itself.** It updates itself and resumes after a restart or a lost connection.
@@ -37,7 +38,7 @@ The owner asked for a choice between sharing with the whole family and sharing o
 - **Starting choice (agreed by the owner):** the whole family for collections of photos and videos; only me and the organiser for folders of documents. The person can change it before agreeing.
 - **Changing it later (agreed by the owner):** the person can open something up to the whole family at any time. Taking something back from the family goes to the organiser as a request, like removal, because others may already have seen it.
 - **The same file from two people:** the level belongs to each person's own record of the file (the sighting), not to the file. If one person keeps a file personal and another shares an identical file with the family, the family sees it through the second person only.
-- **"Already safe at home" stays discreet:** the report says a file is already held, but names who added it only when that person shared it with the whole family.
+- **"Already safe" stays discreet:** the report says a file is already held, but names who added it only when that person shared it with the whole family.
 - **Kinds of file:** personal folders will hold more than photos. The organiser's list of accepted kinds is therefore set separately for each level, with the personal level accepting most ordinary files.
 
 ## The report
@@ -46,7 +47,7 @@ The same wherever it appears. It opens with who will see the files, then puts ev
 
 | Group | Meaning | What the person can do |
 |---|---|---|
-| **Already safe at home** | The archive already holds a file with identical content, from this person or anyone in the family. It will not be sent again. | Nothing needed. |
+| **Already safe** | The archive already holds a file with identical content, from this person or anyone in the family. It will not be sent again. | Nothing needed. |
 | **Will be added** | Not in the archive, not skipped, not held back. Shown with count, total size and a rough time. | Open the list of folders inside; untick a folder, or look inside one and click single items, to hold them back. |
 | **Held back by you** | The person chose not to send these. | "Put back" on any line. |
 | **Skipped by the app** | The app skipped these by a rule. Shown with the reasons. | "See why, or change it" opens the rules. |
@@ -141,7 +142,7 @@ This is made on the person's own computer, only for the one item they opened, an
 
 **"Worth a look"** is worked out on the computer from file names, sizes and other plain facts. The contents of files are not analysed.
 
-- **Newer versions of files that are at home already**, so that edits stand apart from new files.
+- **Newer versions of files that are in the archive already**, so that edits stand apart from new files.
 - **The largest files**, as a list with sizes. These decide how long sending takes.
 - **Names that suggest something personal**: tax, bank, payslip, passport, medical, insurance, passwords. Most useful for a folder the whole family will see.
 - **Saved from the internet or from messages**: things the person did not make themselves.
@@ -153,7 +154,7 @@ A group appears only when it has something in it. These groups only point (agree
 - Groups and counts come from the local index, which already exists for the report, so the folder level appears at once.
 - Previews are made only for what is on screen.
 
-**After something has been sent**, items already safe at home are shown with their tick locked and the words "Safe at home". Holding back applies only to what has not been sent.
+**After something has been sent**, items already safe are shown with their tick locked and the word "Safe". Holding back applies only to what has not been sent.
 
 **In the report**, held-back things are summed up when there are many: one line per folder ("81 items in Scans and letters") with "Show them" and "Put all back".
 
@@ -176,7 +177,7 @@ The steps:
 
 When it runs: when a folder or album is added; when the device reports a change; after a rule is changed; and on a schedule (a full pass, weekly by default). The scheduled pass also re-asks the server about files already marked safe. If the server no longer holds one, the file goes back to "will be added" and the organiser is told, so drift in either direction is caught.
 
-File states: skipped · held back · already safe · waiting for OK · queued · sending · safe at home · could not be read.
+File states: skipped · held back · already safe · waiting for OK · queued · sending · safe · could not be read.
 
 Known limit: matching is by identical content. The same picture saved twice in different forms (sent through a messaging app, exported in another format, edited) counts as two different files.
 
@@ -237,7 +238,7 @@ This is what a watched folder does once it exists, whether the search found it o
 | Looking | "Looking through Pictures: 920 of 1,840 files checked. Nothing has been sent." |
 | Report | The three groups and one button: "Add N items to the family archive". |
 | Sending | Progress. The window can be closed; it carries on. |
-| Done | "N items are safe at home". The folder now shows as Watching. |
+| Done | "N items are safe in the family archive". The folder now shows as Watching. |
 
 After the first agreement:
 
@@ -260,20 +261,20 @@ Proposed design. The owner has agreed that the tray menu has no "Quit". It is sh
 
 ### The tray icon
 
-Closing the window does not stop the app. The first time the window is closed, one note points at the tray: "Reliquary keeps working down here."
+Closing the window does not stop the app. The first time, the window says so before it goes: "It keeps working in the background", and how to open it again.
 
 The icon has four states and no more:
 
 | State | Meaning | What hovering shows |
 |---|---|---|
-| Plain | Everything is safe | "Everything is safe at home" |
+| Plain | Everything is safe | "Everything is safe." or, for a few minutes after something new appears, "Looking at 1 new item. The rest is safe." |
 | Moving | Sending | "Sending 120 of 559" |
 | Dot | Waiting for the person | "6 new items are waiting for your OK" |
 | Warning | Something has been wrong for a while | "Can't reach the family archive. Nothing is lost." |
 
 A click opens the window. The menu is short:
 
-- Open Reliquary
+- Open
 - One status line, the same words as above
 - Pause for an hour · Pause until tomorrow (or Resume)
 - Look for new things to add now
@@ -285,7 +286,7 @@ There is no "Quit" (agreed by the owner). A relative who quits would silently st
 Windows notifications, never more than one a day, never at night. Six kinds:
 
 1. **Waiting:** "6 new items in Pictures are waiting for your OK."
-2. **Finished:** "559 items from Pictures are safe at home." Once per accepted report.
+2. **Finished:** "559 items from Pictures are safe in the family archive." Once per accepted report.
 3. **Weekly summary**, only for folders set to add without asking: "This week, 42 photos were added."
 4. **Every two to three months:** new collections found, and how many items are held back.
 5. **A problem that has lasted** (see below).
@@ -310,7 +311,7 @@ Every problem message says three things: what happened, whether anything is lost
 
 ### On each folder's line
 
-Behind one "More" button: see the report · open up to the whole family (or ask to make it personal again) · stop watching. "Stop watching" says plainly that everything already safe at home stays there.
+Behind one "More" button: see the report · open up to the whole family (or ask to make it personal again) · stop watching. "Stop watching" says plainly that everything already in the archive stays there.
 
 ## Phone photos, collected by the computer
 
@@ -414,12 +415,12 @@ This is the moment the archive exists for, and the person may be upset. So: one 
 One screen, three routes, in the order people are likely to need them:
 
 1. **Type a word** from the name, the folder or the year. Results appear while typing, with those missing from this computer first.
-2. **Missing from this computer.** Things safe at home that are no longer where the app found them. A folder that has gone completely is one line. Most of these will have been deleted on purpose, and the screen says so: "If you deleted them on purpose, there is nothing to do."
+2. **Missing from this computer.** Things in the archive that are no longer where the app found them. A folder that has gone completely is one line. Most of these will have been deleted on purpose, and the screen says so: "If you deleted them on purpose, there is nothing to do."
 3. **Open a folder**, arranged by folder, date or kind of file, exactly as in the review. "Get all back" is offered at every level. Folders that are no longer watched are still listed.
 
 There are no ticks here. A tick means "will be added" everywhere else in the app, so this part uses buttons that say "Get back".
 
-**It says when something was never sent.** A search also finds what the person held back or has not yet agreed to send, marked "never sent. It is only on this computer". Finding nothing is explained too: what the app skipped, and folders it never watched, are not at home.
+**It says when something was never sent.** A search also finds what the person held back or has not yet agreed to send, marked "never sent. It is only on this computer". Finding nothing is explained too: what the app skipped, and folders it never watched, are not in the archive.
 
 ### Where it goes
 
@@ -433,8 +434,8 @@ Several things can be chosen before this step. It says what will happen before i
 | Came from the iCloud folder | New folder on the desktop only. *From memory, to be confirmed in the iCloud test:* files put into the iCloud folder are sent on to the phone |
 | Came from a drive that is not connected | New folder on the desktop only |
 
-- **Nothing is ever overwritten.** If a different file with the same name is there, the returned one is saved beside it with "(from home)" in its name.
-- The desktop folder is named with the date: "Back from home, 24 December".
+- **Nothing is ever overwritten.** If a different file with the same name is there, the returned one is saved beside it with "(from the archive)" in its name.
+- The desktop folder is named with the date: "Back from the family archive, 24 December".
 - The space needed and the space free are shown first. If there is not enough, the button is not offered and the screen says how much is missing.
 - Each file is checked against its content hash on arrival. It resumes after a restart, and it is not held up by a pause or by battery saving, because the person asked for it.
 - Returned files land in watched folders without being sent again: their content is already held.
@@ -446,7 +447,7 @@ A changed file is kept as a new item and the old one stays (see "Computer: watch
 
 ### A folder that has vanished
 
-Agreed by the owner. If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe at home. If you deleted it on purpose, there is nothing to do." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
+Agreed by the owner. If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe in the family archive. If you deleted it on purpose, there is nothing to do." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
 
 ### A new computer
 
@@ -454,7 +455,7 @@ The old one has died, been stolen or been replaced. There is no password, so the
 
 - **Put my things on this computer**, in the same folders as before. Things from a drive this computer does not have go in Pictures or Documents, and the screen says so. iCloud photos are left to iCloud, which brings them by itself.
 - **Let me choose**, which opens the screen above.
-- **Not now.** They stay safe at home.
+- **Not now.** They stay safe in the archive.
 
 The folders are then watched again, with the same sharing choice, held-back items and settings.
 
@@ -462,7 +463,7 @@ The folders are then watched again, with the same sharing choice, held-back item
 
 ### Asking for something to be removed
 
-On an item's own screen, below "Get this back", as a plain link and with one confirmation. It goes to the organiser as a request, and the item says "You have asked for this to be removed" until it is done. The file on the computer is not touched, and if someone else added the same file, theirs stays.
+On an item's own screen, on a whole folder, or on part of one, with one confirmation. It goes to the organiser as a request, and the item says "You have asked for this to be removed" until it is done. The file on the computer is not touched, and if someone else added the same file, theirs stays. When the person has that same folder on two computers, it goes from both. A copy in a *different* folder of theirs stays, so that clearing out an old duplicate never takes the original with it.
 
 ### Not in the design
 
@@ -514,9 +515,32 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 
 `crates/server` does all seven. No existing sync program found in the December survey has the report-and-agree step, so both halves are purpose-built. Uploads use an open protocol (tus).
 
-## Where this stands (2026-12-24)
+## After the usability review
 
-Built and tested by program: everything above except the phone apps and Google's chooser. How to run it is in `docs/OPERATING.md`.
+`docs/REVIEW-usability.md` has the reasons. Built on 2026-12-26:
+
+| Where | What a person meets now |
+|---|---|
+| **Getting in** | An invitation is an address and four ordinary words ("river apple seven moon"). They can be read out or typed by hand, on the web page or in the app. The page shows pictures of the warnings that will come. The downloaded file carries the words in its name, so usually nothing is typed at all. |
+| **The first line of the main screen** | One sentence that says how things are, and one button when something is needed. |
+| **Photos from your phone** | In the first run and on the main screen: iPhone through iCloud or by cable, other phones by cable or a Google export, one step at a time. |
+| **Sending** | How long it will take, that the computer may be switched off, and "Stop, that was a mistake". |
+| **A folder that is gone** | "Can't find the folder. Is it on a drive that is unplugged, or has it been moved or renamed?", with "Show me where it is now". Nothing is sent again. |
+| **Adding without asking** | Moved under "More", and confirmed in one sentence. |
+| **Closing the window** | Says once that it keeps working, and how to open it again. |
+| **Help** | Six plain questions, "Tell Mike something is wrong" (what they write, and a report without file names, by email), and larger text. |
+| **Notices** | Clicking one opens what it speaks of. |
+| **Screen readers** | Every sentence on the screen is read out. |
+
+**Two people on one computer.** A person who is alone never sees any of this. When an invitation for someone else is opened, the app asks "Does José use this computer too?". From then on each folder stands under a name, and the app asks whose it is when that matters: adding a folder, getting something back, asking for help. There is no password between the two, and the app says why.
+
+**"Everything is safe" is said only when it is so.** A file that has just appeared is left alone for three minutes, in case it is still being written. Until then the app says that it is looking at something new. What the app has itself put back is checked at once.
+
+**When the archive is full**, nothing new goes, and the app says so. Files the archive already holds are still recorded, because that takes no room.
+
+## Where this stands (2026-12-26)
+
+Built and tested by program: everything above except the phone apps and Google's chooser. The whole system has been played through in containers by a program at the mouse and keyboard, on Debian and Ubuntu desktops, from invitation to disaster recovery (`e2e/`). How to run it is in `docs/OPERATING.md`.
 
 **Where the app differs from the text above**
 
@@ -531,7 +555,9 @@ Built and tested by program: everything above except the phone apps and Google's
 - Copying from a phone by cable. The copying itself is tested; talking to a real phone is not.
 - Previews of papers were tested with files made by LibreOffice, not by Microsoft Office. A file held open was tested under Wine, not with a real Outlook.
 - Google exports as Google makes them today. Tested with archives built to the same pattern.
-- Sending email through a real mail account.
+- Sending email through a real mail provider. It was tested against a real mail server program, without sign-in or encryption.
+- A Linux desktop with GNOME or KDE. The tests use a plain window manager, with their own stand-ins for the notices and the picture by the clock.
+- Following the app with an actual screen reader. The tests read the same information a screen reader does.
 
 **For the owner to decide**
 

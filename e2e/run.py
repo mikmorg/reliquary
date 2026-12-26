@@ -2,7 +2,7 @@
 """Plays a family through the whole of Reliquary, each part in a container.
 
     scripts/release.sh 0.2.0 linux      the app as relatives get it
-    e2e/run.py                          about fifteen minutes; needs Docker
+    e2e/run.py                          about ten minutes; needs Docker and 4 GB of disk
     e2e/run.py --keep                   leaves everything running afterwards
 
 The Linux app is the released one, downloaded by invitation from the server
@@ -87,6 +87,8 @@ def safe(who): m = re.search(rf"{who}: ([\d,]+) items? safe", reliquary("status"
 def set_up():
     for p in SHOTS.glob("maria*.png"): p.unlink()
     subprocess.run(["docker", "compose", "-f", str(ROOT / "e2e/compose.yaml"), "--profile", "later", "down", "-t", "2"], capture_output=True)
+    E2E.mkdir(parents=True, exist_ok=True)
+    check(shutil.disk_usage(E2E).free > 4e9, f"4 GB must be free at {E2E}: the archive calls itself full below 1 GB")
     check((ROOT / "dist/app/Reliquary.AppImage").exists(), "build the app first: scripts/release.sh 0.2.0 linux")
     for d in ("ca", "server", "maria", "maria2"): shutil.rmtree(E2E / d, ignore_errors=True); (E2E / d).mkdir(parents=True)
     sh(ROOT / "e2e/ca.sh", E2E / "ca")

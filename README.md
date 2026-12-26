@@ -13,5 +13,6 @@ Keeps a family's photos, videos and papers safe at home. Relatives install a sma
 | Everything the app does, without a window | `crates/client` |
 | The desktop app: window, tray, updates | `app` |
 | The same window in a browser, for development | `crates/devbridge` |
+| The whole system in containers, used by mouse and keyboard | `e2e` |
 
 `docs/adr`, `docs/research`, `docs/spec`, `docs/design` and `spikes` belong to an earlier, set-aside design and are kept for history.

@@ -53,6 +53,14 @@ impl Home {
     fn down(&mut self) {
         self.rt.take().unwrap().shutdown_background();
     }
+    /// How much must stay free on the archive's disk: a great deal means that it is full.
+    fn keep_free(&mut self, gb: u64) {
+        let mut cfg = (*self.app.cfg).clone();
+        cfg.keep_free_gb = gb;
+        self.down();
+        self.app.cfg = std::sync::Arc::new(cfg);
+        self.up();
+    }
     fn invite(&self, who: &str, new: bool) -> String {
         let t = admin::invite(&self.data, who, new).unwrap();
         t.split_whitespace().find(|w| w.contains("/join/")).unwrap().to_string()
@@ -540,6 +548,29 @@ fn asking_for_removal() {
     db::open(&h.data).unwrap().execute("UPDATE purges SET after=0", []).unwrap();
     jobs::daily(&h.app).unwrap();
     assert!(!h.app.store.blob(&reliquary_common::hash_bytes(b"oops")).exists());
+}
+
+/// A full archive takes nothing new, says so, and still settles what it holds.
+#[test]
+fn a_full_archive() {
+    let mut h = Home::new();
+    let pc = h.joined("Maria");
+    pc.write("Pictures/a.jpg", b"in the archive already");
+    let first = pc.add("Pictures", "family");
+    pc.agree(&first);
+    h.keep_free(1_000_000);
+    pc.wait("word that it is full", |s| s["tray"]["text"] == "The family archive is full. Mike has been told.");
+    pc.write("Documents/copy.jpg", b"in the archive already");
+    pc.write("Documents/new.jpg", b"not there yet");
+    let docs = pc.add("Documents", "personal");
+    let r = pc.report(&docs);
+    pc.ok("accept", json!({"id": docs, "as_of": r["as_of"]}));
+    pc.folder(&docs, "the one it holds to be settled", |f| f["already"] == 1 && f["pending"] == 0 && !f["sending"].is_null());
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!h.app.store.blob(&reliquary_common::hash_bytes(b"not there yet")).exists());
+    pc.mine_is(2);
+    h.keep_free(0);
+    pc.folder(&docs, "the other, once there is room", |f| f["already"] == 2 && f["sending"].is_null());
 }
 
 /// Her folder is on two computers, as after moving to a new one. What she asks to

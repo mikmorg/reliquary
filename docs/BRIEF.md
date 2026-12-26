@@ -89,6 +89,8 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - On 2026-12-24 the owner said "build everything". The app and its server were built purpose-made, in this repository, on that instruction. This settled the earlier question of Immich or a purpose-built app for collection; Immich and presentation stay set aside.
 - What is built, what is not yet proven and what the owner still has to decide are at the end of `docs/CLIENT.md`.
 
+- On 2026-12-26 the owner agreed to the redrawn screens and asked for it to be "complete end to end with docker instances on our vm and well tested with a linux client, including GUI automation". The changes from the usability review were built, and `e2e/` plays the whole system through in containers.
+
 ## Still open
 
 - **A second organiser.** Today only the owner can confirm computers and answer requests. The owner wants this kept open and addressed later.
