@@ -63,6 +63,8 @@ pub struct Sel {
     pub find: Option<String>,
     /// Only what is held back.
     pub held: bool,
+    /// Only these files.
+    pub ids: Option<Vec<i64>>,
 }
 
 fn date(t: i64) -> DateTime<chrono::Utc> {
@@ -115,6 +117,9 @@ pub fn select<'a>(all: &'a [Entry], s: &Sel) -> Vec<&'a Entry> {
             let l = e.rel.to_lowercase();
             words.iter().all(|w| l.contains(w.as_str()))
         });
+    }
+    if let Some(ids) = &s.ids {
+        v.retain(|e| ids.contains(&e.id));
     }
     if s.held {
         v.retain(|e| e.tick == Tick::Held);

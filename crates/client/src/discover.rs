@@ -293,6 +293,21 @@ pub fn search(e: &Inner, c: &Connection) -> Result<Vec<Finding>> {
     Ok(out)
 }
 
+/// The iCloud folder, as soon as it holds a single picture and nobody here
+/// has it looked after or has said no to it. For someone who set iCloud up
+/// because the app showed them how. Not to be called while `live` is held.
+pub fn icloud_finding(e: &Inner, c: &Connection) -> Result<Option<Finding>> {
+    let Some(p) = e.places().icloud() else { return Ok(None) };
+    let watched = index::folders(c)?.into_iter().map(|f| f.path).chain(e.others().into_iter().map(|o| o.path)).any(|w| p.starts_with(&w));
+    if watched || not_offered(e, c)?.contains(&p.to_string_lossy().into_owned()) {
+        return Ok(None);
+    }
+    let t = tally(e, &e.rules(), &p, &[]);
+    Ok((t.pictures + t.videos > 0 && t.count() > 0).then(|| Finding {
+        name: "iPhone photos (iCloud)".into(), path: p.to_string_lossy().into(), place: "kept up to date by iCloud".into(), count: t.count(), what: t.what(), years: t.years(), level: t.level(), kind: "icloud".into(),
+    }))
+}
+
 /// The level to suggest for a folder chosen by hand.
 pub fn suggest(e: &Inner, p: &Path) -> Level {
     let t = tally(e, &e.rules(), p, &[]);

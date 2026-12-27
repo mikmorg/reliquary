@@ -19,7 +19,7 @@ use std::time::Duration;
 async fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [data, home, ui, port] = &a[..] else { anyhow::bail!("usage: reliquary-devbridge <data> <home> <ui> <port>") };
-    let tune = Tuning { settle: 1, checkin: 1, offline_quiet: 0, notice_gap: 0, retry: Duration::from_millis(400), mind_power: false, ..Default::default() };
+    let tune = Tuning { settle: 1, checkin: 1, offline_quiet: 0, notice_gap: 0, retry: Duration::from_millis(400), mind_power: false, earn: 2, earn_gap: 0, nudge: 0, ..Default::default() };
     let e = Arc::new(Hub::start(&PathBuf::from(data), Places::under(&PathBuf::from(home)), tune)?);
     let ui = Arc::new(PathBuf::from(ui));
     let app = axum::Router::new()

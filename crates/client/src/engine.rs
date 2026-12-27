@@ -6,7 +6,7 @@ use crate::index::{self, phase};
 use crate::net::{self, Identity, Net, Trouble};
 use crate::send::{self, Undo};
 use crate::views::{self, Entry, Sel, Tick};
-use crate::{getback, now, platform, scan, takeout, thumbs};
+use crate::{getback, now, platform, scan, takeout, thumbs, waiting};
 use anyhow::{Result, anyhow, bail};
 use notify::{RecursiveMode, Watcher};
 use reliquary_common::api::{CheckIn, Level, NewRequest};
@@ -21,6 +21,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 const DAY: i64 = 86400;
+/// So few new items are shown themselves, not as a report.
+pub const FEW: u64 = 12;
+/// An offer to add without asking lapses this long after it was first seen.
+pub const OFFER_DAYS: i64 = 30;
+/// What was made safe is shown for this long at most.
+pub const DONE_DAYS: i64 = 7;
 
 /// How patient the engine is. Tests are less so.
 #[derive(Clone, Debug)]
@@ -49,11 +55,21 @@ pub struct Tuning {
     pub often: i64,
     pub retry: Duration,
     pub mind_power: bool,
+    /// Notices about what waits for a yes are held back for this long after
+    /// the window was last open: the person has just seen it.
+    pub nudge: i64,
+    /// What has waited this long is mentioned once more, and once again at
+    /// three times as long.
+    pub remind: i64,
+    /// After this many yeses in a row, adding without asking is offered.
+    pub earn: u64,
+    /// A yes counts towards that only this long after the last one that did.
+    pub earn_gap: i64,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, looks: true, offline_quiet: DAY, notice_gap: DAY, busy: 900, large: 50_000_000, often: 7 * DAY, retry: Duration::from_secs(30), mind_power: true }
+        Tuning { settle: 180, checkin: 900, rescan: 6 * 3600, recheck: 7 * DAY, research: 75 * DAY, looks: true, offline_quiet: DAY, notice_gap: DAY, busy: 900, large: 50_000_000, often: 7 * DAY, retry: Duration::from_secs(30), mind_power: true, nudge: 3600, remind: 7 * DAY, earn: 5, earn_gap: 20 * 3600 }
     }
 }
 
@@ -93,6 +109,10 @@ pub struct Live {
     /// What this app has just put back. It is whole, so there is no waiting to
     /// see whether somebody is still writing it.
     pub put: HashSet<PathBuf>,
+    /// When to think about reminders next.
+    remind_at: i64,
+    /// When the window was last open in front of the person.
+    front_at: i64,
 }
 
 /// What became of exports from Google: unpacked or being so, and tried in vain.
@@ -122,6 +142,9 @@ pub struct Inner {
     rev: AtomicU64,
     bell: (Mutex<u64>, Condvar),
     counts: Mutex<(u64, HashMap<String, Counts>)>,
+    /// Two things only the disk knows: when it was last asked, the iCloud
+    /// folder if there is one, and whether the app's icon is on the desktop.
+    seen_files: Mutex<(i64, Option<PathBuf>, bool)>,
 }
 
 #[derive(Default, Clone)]
@@ -139,6 +162,10 @@ struct Counts {
     fresh: u64,
     queued: u64,
     queued_bytes: u64,
+    /// In the archive already, from someone else, and not listed here yet.
+    known: u64,
+    /// Since when the oldest new item has waited; 0 if none does.
+    oldest: i64,
 }
 
 impl Inner {
@@ -192,6 +219,22 @@ impl Inner {
     }
     pub fn others(&self) -> Vec<Other> {
         self.live.lock().unwrap().others.clone()
+    }
+    /// The iCloud folder if there is one, and whether the app's icon is on the
+    /// desktop. Asked of the disk every ten seconds at most, and never while
+    /// `live` is held.
+    fn seen_files(&self) -> (Option<PathBuf>, bool) {
+        let mut g = self.seen_files.lock().unwrap();
+        let t = now();
+        if t - g.0 >= 10 {
+            let p = self.places();
+            *g = (t, p.icloud(), p.desktop.join("Family archive.lnk").is_file());
+        }
+        (g.1.clone(), g.2)
+    }
+    /// Ask the disk again the next time, whatever the clock says.
+    pub fn look_again(&self) {
+        self.seen_files.lock().unwrap().0 = 0;
     }
     /// Is this item still meant to go, or has the person stopped it meanwhile?
     pub fn still_queued(&self, id: i64) -> bool {
@@ -280,10 +323,10 @@ impl Inner {
             }
         }
         let mut m: HashMap<String, Counts> = HashMap::new();
-        for row in c.prepare_cached("SELECT folder,state,held>0,COUNT(*),SUM(size),SUM(reason IS ?1) FROM files WHERE gone IS NULL GROUP BY 1,2,3")?.query_map([crate::scan::OFTEN], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)? as u64, r.get::<_, i64>(4)? as u64, r.get::<_, i64>(5)? as u64))
+        for row in c.prepare_cached("SELECT folder,state,held>0,COUNT(*),SUM(size),SUM(reason IS ?1),MIN(since) FROM files WHERE gone IS NULL GROUP BY 1,2,3")?.query_map([crate::scan::OFTEN], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)? as u64, r.get::<_, i64>(4)? as u64, r.get::<_, i64>(5)? as u64, r.get::<_, i64>(6)?))
         })? {
-            let (f, state, held, n, b, often) = row?;
+            let (f, state, held, n, b, often, since) = row?;
             let x = m.entry(f).or_default();
             match (state, held) {
                 (0, _) => x.skipped += n,
@@ -295,10 +338,16 @@ impl Inner {
                 }
                 (8, _) => x.already += n,
                 (_, true) => x.held += n,
-                (6, _) => x.already += n,
+                (6, _) => {
+                    x.already += n;
+                    x.known += n;
+                }
                 (s, _) => {
                     x.add += n;
                     x.add_bytes += b;
+                    if s == 5 {
+                        x.oldest = since;
+                    }
                     if s == 7 {
                         x.queued += n;
                         x.queued_bytes += b;
@@ -356,7 +405,7 @@ impl Engine {
         };
         let inner = Arc::new(Inner {
             dir: dir.into(), tune, places: Mutex::new(places), live: Mutex::new(live), db: Mutex::new(c), stop: AtomicBool::new(false), rev: AtomicU64::new(1),
-            bell: Default::default(), counts: Default::default(),
+            bell: Default::default(), counts: Default::default(), seen_files: Default::default(),
         });
         for f in index::folders(&inner.db.lock().unwrap())? {
             inner.scan_later(&f.id, 0);
@@ -452,8 +501,18 @@ impl Engine {
     }
     /// The same, with what it is about: `waiting-<folder>`, `found` and so on.
     pub fn take_notice_about(&self) -> Option<(String, String)> {
+        self.take_notice_when(false, 0)
+    }
+    /// The same, for whoever knows more: `front` when the window is open in
+    /// front of the person, and when a notice was last shown for someone else
+    /// on this computer, as the day's one notice is the computer's.
+    pub fn take_notice_when(&self, front: bool, last_elsewhere: i64) -> Option<(String, String)> {
         let c = self.inner.db.lock().unwrap();
-        take_notice(&self.inner, &c).ok().flatten()
+        take_notice(&self.inner, &c, front, last_elsewhere).ok().flatten()
+    }
+    /// When a notice of this person's was last shown; 0 if never.
+    pub fn last_noticed(&self) -> i64 {
+        self.inner.db.lock().unwrap().query_row("SELECT COALESCE(MAX(shown),0) FROM notices", [], |r| r.get(0)).unwrap_or(0)
     }
     /// The folders watched here, now or before, so that they do not become
     /// part of what someone else on this computer adds.
@@ -539,12 +598,18 @@ impl Source {
     }
 }
 
-fn take_notice(e: &Inner, c: &Connection) -> Result<Option<(String, String)>> {
+fn take_notice(e: &Inner, c: &Connection, front: bool, last_elsewhere: i64) -> Result<Option<(String, String)>> {
     use chrono::Timelike;
     let t = now();
+    // what waits is not mentioned to someone who is looking at it, or just was
+    let held = {
+        let mut l = e.live.lock().unwrap();
+        if front {
+            l.front_at = t;
+        }
+        front || t - l.front_at < e.tune.nudge
+    };
     c.execute("DELETE FROM notices WHERE shown IS NULL AND at<?1", [t - 3 * DAY])?;
-    let rows: Vec<(i64, String, String)> =
-        c.prepare("SELECT id,kind,text FROM notices WHERE shown IS NULL ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
     let rank = |k: &str| match k.split('-').next().unwrap_or("") {
         "confirmed" => 0,
         "vanished" => 1,
@@ -556,13 +621,32 @@ fn take_notice(e: &Inner, c: &Connection) -> Result<Option<(String, String)>> {
         "found" => 7,
         _ => 8,
     };
-    let Some(best) = rows.into_iter().min_by_key(|r| rank(&r.1)) else { return Ok(None) };
+    let (mut best, waits) = loop {
+        let rows: Vec<(i64, String, String)> =
+            c.prepare("SELECT id,kind,text FROM notices WHERE shown IS NULL ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        let Some(best) = rows.into_iter().filter(|r| !(held && r.1.starts_with("waiting-"))).min_by_key(|r| rank(&r.1)) else { return Ok(None) };
+        if !best.1.starts_with("waiting-") {
+            break (best, None);
+        }
+        match waiting::waits(c)? {
+            Some(w) => break (best, Some(w)),
+            // agreed to, held back or gone meanwhile: there is nothing to say
+            None => c.execute("DELETE FROM notices WHERE shown IS NULL AND kind LIKE 'waiting-%'", [])?,
+        };
+    };
     if rank(&best.1) > 0 && e.tune.notice_gap > 0 {
         let hour = chrono::Local::now().hour();
         let last: i64 = c.query_row("SELECT COALESCE(MAX(shown),0) FROM notices", [], |r| r.get(0))?;
-        if !(9..21).contains(&hour) || t - last < e.tune.notice_gap {
+        if !(9..21).contains(&hour) || t - last.max(last_elsewhere) < e.tune.notice_gap {
             return Ok(None);
         }
+    }
+    if let Some(w) = waits {
+        // one notice speaks for all of this person's folders, in today's words
+        best.1 = format!("waiting-{}", w.first);
+        best.2 = waiting::words(&w, t, e.tune.remind);
+        c.execute("DELETE FROM notices WHERE shown IS NULL AND kind LIKE 'waiting-%' AND id<>?1", [best.0])?;
+        c.execute("UPDATE notices SET kind=?2,text=?3 WHERE id=?1", params![best.0, best.1, best.2])?;
     }
     c.execute("UPDATE notices SET shown=?2 WHERE id=?1", params![best.0, t])?;
     c.execute("DELETE FROM notices WHERE shown IS NOT NULL AND shown<?1", [t - 30 * DAY])?;
@@ -574,10 +658,21 @@ fn take_notice(e: &Inner, c: &Connection) -> Result<Option<(String, String)>> {
 fn looker(e: &Inner) -> Result<()> {
     let mut c = index::open(&e.dir)?;
     while !e.stopping() {
+        // folders nobody has seen a report of come first, the smallest of them
+        // first: its report is there in seconds, and the largest is read meanwhile
+        // Read while no call is under way: several folders are added in one
+        // call, and the first of them must not be taken for the only one.
+        let (sizes, all) = {
+            let _door = e.db.lock().unwrap();
+            (waiting::sizes(&c)?, index::all_folders(&c)?)
+        };
+        let fresh: Vec<(u64, usize, &String)> =
+            all.iter().enumerate().filter(|(_, f)| f.phase == phase::LOOKING && !f.stopped).map(|(n, f)| (sizes.get(&f.id).copied().unwrap_or(0), n, &f.id)).collect();
         let due = {
             let mut l = e.live.lock().unwrap();
             let t = now();
-            let id = l.scans.iter().filter(|x| *x.1 <= t).min_by_key(|x| *x.1).map(|x| x.0.clone());
+            let first = fresh.iter().filter(|f| l.scans.get(f.2).is_some_and(|at| *at <= t)).min().map(|f| f.2.clone());
+            let id = first.or_else(|| l.scans.iter().filter(|x| *x.1 <= t).min_by_key(|x| *x.1).map(|x| x.0.clone()));
             id.inspect(|id| {
                 l.scans.remove(id);
             })
@@ -587,6 +682,11 @@ fn looker(e: &Inner) -> Result<()> {
             continue;
         };
         if !e.still_watched(&id) {
+            continue;
+        }
+        if !all.iter().any(|f| f.id == id) {
+            // added this instant, perhaps with others: choose among all of them
+            e.scan_later(&id, 0);
             continue;
         }
         let r = scan::run(e, &mut c, &id);
@@ -719,7 +819,8 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
         failing: sum(|x| x.unreadable),
         held_back: sum(|x| x.held),
         update_failing_secs: failing.map(|t| (now() - t).max(0) as u64),
-        ..Default::default()
+        // an age, as the two clocks are never compared
+        waiting_secs: waiting::waits(c)?.map(|w| (now() - w.oldest()).max(0) as u64),
     };
     let next = if waiting { e.tune.checkin.min(30) } else { e.tune.checkin };
     let a = match net.checkin(&s) {
@@ -743,6 +844,8 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     }
     index::put(c, "person", &a.person)?;
     index::put(c, "organiser", &a.organiser)?;
+    // also for a computer that is not confirmed yet: that is when it is needed most
+    index::put(c, "contact", &a.contact)?;
     index::put(c, "waiting", &a.waiting)?;
     index::put(c, "reached_at", &now())?;
     if a.waiting {
@@ -895,7 +998,76 @@ fn recheck(e: &Inner, c: &mut Connection, folders: &[index::Folder]) -> Result<(
     Ok(())
 }
 
+/// One more word about what has waited long: once after `remind`, once after
+/// three times that, never two within `remind`, and then no more for the
+/// same wait. A computer that was off for a month gets one, with the true age.
+fn remind(e: &Inner, c: &Connection, t: i64) -> Result<()> {
+    {
+        let l = e.live.lock().unwrap();
+        if l.disconnected || l.waiting || l.full {
+            return Ok(());
+        }
+    }
+    let Some(w) = waiting::waits(c)? else { return index::unset(c, "reminded") };
+    let oldest = w.oldest();
+    let mut r: Value = index::get(c, "reminded")?.unwrap_or(json!({"since": oldest, "stage": 0, "at": 0}));
+    if r["since"] != json!(oldest) {
+        r["since"] = json!(oldest);
+        r["stage"] = json!(0);
+    }
+    let age = t - oldest;
+    let due = if age >= 3 * e.tune.remind { 2 } else if age >= e.tune.remind { 1 } else { 0 };
+    if due > r["stage"].as_i64().unwrap_or(0) && t - r["at"].as_i64().unwrap_or(0) >= e.tune.remind {
+        waiting::note(c, &w.first)?;
+        r["stage"] = json!(due);
+        r["at"] = json!(t);
+    }
+    index::put(c, "reminded", &r)
+}
+
+/// The count of yeses in a row for a folder, and what became of the offer:
+/// `{"n","last","state","seen"}`, state "" (not made), "open" or "closed".
+fn yes_of(c: &Connection, id: &str) -> Result<Value> {
+    Ok(index::get(c, &format!("yes-{id}"))?.unwrap_or(json!({"n": 0, "last": 0, "state": "", "seen": 0})))
+}
+/// Holding back, stopping and asking for removal are all a no of a kind: the
+/// count starts again, and an offer that was seen is not made a second time.
+fn yes_reset(c: &Connection, id: &str) -> Result<()> {
+    let key = format!("yes-{id}");
+    let Some(mut y) = index::get::<Value>(c, &key)? else { return Ok(()) };
+    y["n"] = json!(0);
+    y["last"] = json!(0);
+    if y["state"] == "open" {
+        y["state"] = json!(if y["seen"].as_i64().unwrap_or(0) > 0 { "closed" } else { "" });
+    }
+    index::put(c, &key, &y)
+}
+fn yes_close(c: &Connection, id: &str) -> Result<()> {
+    let mut y = yes_of(c, id)?;
+    y["state"] = json!("closed");
+    index::put(c, &format!("yes-{id}"), &y)
+}
+/// Adding without asking is never suggested for a folder a phone feeds, or
+/// one where things land that nobody chose: Desktop and Downloads.
+fn may_be_offered(e: &Inner, f: &index::Folder) -> bool {
+    let p = e.places();
+    f.kind == "plain" && ![&p.desktop, &p.downloads].iter().any(|d| f.path.starts_with(d) || d.starts_with(&f.path))
+}
+
 fn now_and_then(e: &Inner, c: &Connection, t: i64) -> Result<()> {
+    if t >= e.live.lock().unwrap().remind_at {
+        remind(e, c, t)?;
+        // an offer nobody answered lapses
+        for f in index::folders(c)? {
+            let y = yes_of(c, &f.id)?;
+            let seen = y["seen"].as_i64().unwrap_or(0);
+            if y["state"] == "open" && seen > 0 && t - seen >= OFFER_DAYS * DAY {
+                yes_close(c, &f.id)?;
+                e.changed();
+            }
+        }
+        e.live.lock().unwrap().remind_at = t + e.tune.remind.clamp(1, 60);
+    }
     if index::get::<bool>(c, "started")?.unwrap_or(false) {
         let last: i64 = index::get(c, "searched_at")?.unwrap_or(0);
         if e.tune.looks && last > 0 && t - last > e.tune.research && !e.live.lock().unwrap().finding {
@@ -920,6 +1092,28 @@ fn now_and_then(e: &Inner, c: &Connection, t: i64) -> Result<()> {
                 index::put(c, "findings_new", &true)?;
                 index::notice(c, "found", "Your photos from Google have arrived on this computer. Open to choose who should see them.")?;
                 e.changed();
+            }
+        }
+        // iCloud was set up because the app showed how: its photos are offered once they are here
+        if let Some(wanted) = index::get::<i64>(c, "icloud_wanted")? {
+            let icloud = e.places().icloud().map(|p| p.to_string_lossy().into_owned());
+            let here = icloud.as_ref().is_some_and(|i| index::folders(c).is_ok_and(|v| v.iter().any(|f| f.path.to_string_lossy() == *i)) || e.others().iter().any(|o| !o.stopped && o.path.to_string_lossy() == *i));
+            let no: bool = match &icloud {
+                Some(i) => c.query_row("SELECT EXISTS(SELECT 1 FROM declined WHERE path=?1)", [i], |r| r.get(0))?,
+                None => false,
+            };
+            if t - wanted > 30 * DAY || here || no {
+                index::unset(c, "icloud_wanted")?;
+            } else if let Some(f) = discover::icloud_finding(e, c)? {
+                let mut known: Vec<Finding> = index::get(c, "findings")?.unwrap_or_default();
+                if !known.iter().any(|k| k.path == f.path) {
+                    known.push(f);
+                    index::put(c, "findings", &known)?;
+                    index::put(c, "findings_new", &true)?;
+                    index::notice(c, "found", "Your iPhone photos have arrived on this computer. Open to choose who should see them.")?;
+                    e.changed();
+                }
+                index::unset(c, "icloud_wanted")?;
             }
         }
     }
@@ -1045,11 +1239,11 @@ pub fn add_folder(e: &Inner, c: &Connection, path: &Path, name: Option<&str>, le
     let old: Option<String> = c.query_row("SELECT id FROM folders WHERE path=?1 AND stopped=1", [path.to_string_lossy()], |r| r.get(0)).optional()?;
     for f in index::folders(c)? {
         if f.path == path {
-            bail!("\"{}\" is watched already.", f.name);
+            bail!("\"{}\" has been added already.", f.name);
         }
         // one that had been watched by itself is not covered by the folder around it
         if path.starts_with(&f.path) && old.is_none() && kind != "icloud" {
-            bail!("That folder is part of \"{}\", which is watched already.", f.name);
+            bail!("That folder is part of \"{}\", which has been added already.", f.name);
         }
     }
     if let Some(who) = e.whose(path).filter(|_| old.is_none()) {
@@ -1220,7 +1414,9 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
                         if f.kind == "google" || f.kind == "phone" {
                             imports.push((f.clone(), level));
                         } else {
-                            add_folder(e, c, Path::new(&f.path), Some(&f.name), level, &f.kind, auto)?;
+                            let id = add_folder(e, c, Path::new(&f.path), Some(&f.name), level, &f.kind, auto)?;
+                            // the smallest is looked through first
+                            index::put(c, &format!("size-{id}"), &f.count)?;
                         }
                     }
                     _ => {}
@@ -1250,6 +1446,7 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         "stop_sending" => {
             let id = s(&a, "id")?;
             let n = send::stop(c, id)?;
+            yes_reset(c, id)?;
             e.changed();
             json!(n)
         }
@@ -1267,7 +1464,9 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             let p = PathBuf::from(s(&a, "path")?);
             let auto = !index::get::<bool>(c, "ask_first")?.unwrap_or(true) && !a["by_hand"].as_bool().unwrap_or(false);
             let icloud = e.places().icloud().is_some_and(|i| i == p);
-            json!(add_folder(e, c, &p, icloud.then_some("iPhone photos (iCloud)"), Level::parse(s(&a, "level")?), if icloud { "icloud" } else { "plain" }, auto)?)
+            let id = add_folder(e, c, &p, icloud.then_some("iPhone photos (iCloud)"), Level::parse(s(&a, "level")?), if icloud { "icloud" } else { "plain" }, auto)?;
+            index::put(c, &format!("size-{id}"), &0u64)?;
+            json!(id)
         }
         "check_folder" => match discover::refuse(&e.places(), Path::new(s(&a, "path")?)) {
             Some(w) => bail!("{w}"),
@@ -1280,10 +1479,83 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         }
         "report" => report(e, c, s(&a, "id")?)?,
         "accept" => {
-            let n = send::accept(c, s(&a, "id")?, a["as_of"].as_i64().unwrap_or_else(now), false)?;
+            // a yes is for what was shown: when, how many, and for a few items which
+            let (id, as_of, expect) = (s(&a, "id")?, i(&a, "as_of")?, a["expect"].as_u64().ok_or_else(|| anyhow!("Something is missing (expect)."))?);
+            let only: Option<Vec<i64>> = match &a["only"] {
+                Value::Null => None,
+                v => Some(v.as_array().and_then(|v| v.iter().map(Value::as_i64).collect()).ok_or_else(|| anyhow!("Something is missing (only)."))?),
+            };
+            let f = index::folder(c, id)?;
+            let r = match send::accept(c, id, as_of, false, Some(expect), only.as_deref()) {
+                Ok(r) => r,
+                Err(x) => {
+                    if x.is::<send::Stale>() {
+                        // so that whatever is drawn next counts what is there now
+                        e.changed();
+                    }
+                    return Err(x);
+                }
+            };
+            if f.phase == phase::WATCHING && r.added > 0 {
+                // a yes to everything new, given by hand: one more in a row
+                let t = now();
+                let mut y = yes_of(c, id)?;
+                if t - y["last"].as_i64().unwrap_or(0) >= e.tune.earn_gap {
+                    y["n"] = json!(y["n"].as_u64().unwrap_or(0) + 1);
+                    y["last"] = json!(t);
+                }
+                if y["n"].as_u64().unwrap_or(0) >= e.tune.earn && y["state"] == "" && may_be_offered(e, &f) {
+                    y["state"] = json!("open");
+                }
+                index::put(c, &format!("yes-{id}"), &y)?;
+            }
             e.changed();
             e.ring();
-            json!(n)
+            json!({"n": r.n, "added": r.added})
+        }
+        "few" => few(e, c, s(&a, "id")?, &a["keep"])?,
+        "auto_answer" => {
+            let id = s(&a, "id")?;
+            let f = index::folder(c, id)?;
+            let waits = e.counts(c)?.get(id).is_some_and(|x| x.add > x.queued);
+            if yes_of(c, id)?["state"] != "open" || f.phase != phase::WATCHING || !f.connected || f.auto || waits {
+                bail!("That offer is no longer open.");
+            }
+            yes_close(c, id)?;
+            if a["yes"].as_bool().unwrap_or(false) {
+                c.execute("UPDATE folders SET auto=1,dirty=1 WHERE id=?1", [id])?;
+            }
+            e.changed();
+            e.ring();
+            Value::Null
+        }
+        "offer_seen" => {
+            let id = s(&a, "id")?;
+            let mut y = yes_of(c, id)?;
+            if y["state"] == "open" && y["seen"].as_i64().unwrap_or(0) == 0 {
+                y["seen"] = json!(now());
+                index::put(c, &format!("yes-{id}"), &y)?;
+            }
+            Value::Null
+        }
+        "phone_answer" => {
+            index::put(c, "phone_asked", &true)?;
+            e.changed();
+            Value::Null
+        }
+        "icloud_wanted" => {
+            if a["on"].as_bool().unwrap_or(false) { index::put(c, "icloud_wanted", &now())? } else { index::unset(c, "icloud_wanted")? }
+            Value::Null
+        }
+        "not_now" => {
+            // not mentioned again for a week, and not at all by a notice made already
+            c.execute("DELETE FROM notices WHERE shown IS NULL AND kind LIKE 'waiting-%'", [])?;
+            if let Some(w) = waiting::waits(c)? {
+                let mut r: Value = index::get(c, "reminded")?.unwrap_or(json!({"since": w.oldest(), "stage": 0}));
+                r["at"] = json!(now());
+                index::put(c, "reminded", &r)?;
+            }
+            Value::Null
         }
         "inside" => {
             let id = s(&a, "id")?;
@@ -1325,9 +1597,12 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             };
             let text = u.text.clone();
             e.progress(|l| l.undo = Some(u));
+            if what == "hold" {
+                yes_reset(c, id)?;
+            }
             // in a folder that adds by itself, putting back is the yes
             if what == "put_back" && index::folder(c, id)?.auto {
-                send::accept(c, id, i64::MAX, true)?;
+                send::accept(c, id, i64::MAX, true, None, None)?;
             }
             e.changed();
             e.ring();
@@ -1370,6 +1645,8 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         "set_auto" => {
             let (id, on) = (s(&a, "id")?, a["on"].as_bool().unwrap_or(false));
             c.execute("UPDATE folders SET auto=?2,dirty=1 WHERE id=?1", params![id, on])?;
+            // chosen by hand: there is nothing left to offer
+            yes_close(c, id)?;
             e.changed();
             Value::Null
         }
@@ -1402,16 +1679,19 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             tx.execute("DELETE FROM vanished WHERE folder=?1", [&f.id])?;
             if f.phase == phase::WATCHING {
                 tx.execute("UPDATE folders SET stopped=1,dirty=1 WHERE id=?1", [&f.id])?;
-            } else if index::folders(&tx)?.iter().any(|o| o.id != f.id && f.path.starts_with(&o.path)) || e.whose(&f.path).is_some() {
-                // remembered, or the folder around it would take it in after all
-                tx.execute("UPDATE folders SET stopped=1 WHERE id=?1", [&f.id])?;
             } else {
-                tx.execute("DELETE FROM folders WHERE id=?1", [&f.id])?;
+                // Never agreed to, so the archive has nothing to hear of. It is
+                // remembered all the same: a folder around it, added now or
+                // later, by anyone here, would take it in after all.
+                tx.execute("UPDATE folders SET stopped=1 WHERE id=?1", [&f.id])?;
             }
             // not offered again by the next search
             tx.execute("INSERT OR IGNORE INTO declined VALUES(?1)", [f.path.to_string_lossy()])?;
+            for k in ["batch", "yes", "ready", "size"] {
+                index::unset(&tx, &format!("{k}-{}", f.id))?;
+            }
+            tx.execute("DELETE FROM notices WHERE shown IS NULL AND kind IN (?1,?2)", [format!("waiting-{}", f.id), format!("finished-{}", f.id)])?;
             tx.commit()?;
-            index::unset(c, &format!("batch-{}", f.id))?;
             e.changed();
             e.ring();
             Value::Null
@@ -1448,7 +1728,17 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             Value::Null
         }
         "seen_done" => {
-            index::unset(c, "last_done")?;
+            // only what the person has had in front of them, and its notices
+            let upto = i(&a, "upto")?;
+            let done: Vec<Value> = index::get(c, "done")?.unwrap_or_default();
+            let (seen, rest): (Vec<Value>, Vec<Value>) = done.into_iter().partition(|d| d["at"].as_i64().unwrap_or(0) <= upto);
+            for d in &seen {
+                c.execute("DELETE FROM notices WHERE shown IS NULL AND kind=?1", [format!("finished-{}", d["folder"].as_str().unwrap_or(""))])?;
+            }
+            if !seen.is_empty() {
+                index::put(c, "done", &rest)?;
+                e.changed();
+            }
             Value::Null
         }
         "back_home" => getback::home(c)?,
@@ -1468,6 +1758,11 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             };
             if ids.is_empty() {
                 bail!("There is nothing here to remove.");
+            }
+            // wanting something out again is not a yes to everything
+            match a["sid"].as_i64() {
+                Some(sid) => yes_reset(c, &getback::own(c, sid)?.folder)?,
+                None => yes_reset(c, s(&a, "id")?)?,
             }
             let tx = c.transaction()?;
             for sid in &ids {
@@ -1514,6 +1809,7 @@ fn join(e: &Arc<Inner>, link: &str) -> Result<Value> {
     let c = e.db.lock().unwrap();
     index::put(&c, "person", &j.person)?;
     index::put(&c, "organiser", &j.organiser)?;
+    index::put(&c, "contact", &j.contact)?;
     index::put(&c, "waiting", &j.waiting)?;
     index::unset(&c, "disconnected")?;
     // a different computer as far as the server knows: tell it about the folders again
@@ -1591,7 +1887,7 @@ fn relocate(e: &Inner, c: &mut Connection, id: &str, to: &Path) -> Result<Value>
         bail!("{why}");
     }
     if let Some(o) = index::folders(c)?.into_iter().find(|o| o.id != f.id && (to.starts_with(&o.path) || o.path.starts_with(to))) {
-        bail!("That folder is watched already, as \"{}\".", o.name);
+        bail!("That folder has been added already, as \"{}\".", o.name);
     }
     if let Some(o) = e.others().into_iter().find(|o| !o.stopped && (to.starts_with(&o.path) || o.path.starts_with(to))) {
         bail!("{}'s things are in that folder. A folder belongs to one of you.", o.person);
@@ -1659,6 +1955,44 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
     }))
 }
 
+/// A few new items, to be shown themselves: those that wait, those the
+/// archive already holds from someone else, and whatever of `keep` has been
+/// held back on that screen, so that it stays where it was.
+fn few(e: &Inner, c: &Connection, id: &str, keep: &Value) -> Result<Value> {
+    let f = index::folder(c, id)?;
+    let keep: Vec<i64> = keep.as_array().map(|v| v.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let rows: Vec<(i64, i64, bool, u64, Option<String>)> = c
+        .prepare_cached("SELECT id,state,held>0,size,by FROM files WHERE folder=?1 AND gone IS NULL AND state IN (5,6)")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as u64, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    let shown: Vec<&(i64, i64, bool, u64, Option<String>)> = rows.iter().filter(|r| !r.2 || (r.1 == 5 && keep.contains(&r.0))).collect();
+    let new: Vec<_> = shown.iter().filter(|r| r.1 == 5 && !r.2).collect();
+    let known = shown.iter().filter(|r| r.1 == 6).count();
+    let too_many = f.phase != phase::WATCHING || f.auto || !shown.iter().any(|r| r.1 == 5) || shown.len() as u64 > FEW;
+    let ids: Vec<i64> = shown.iter().map(|r| r.0).collect();
+    let es = entries(c, id)?;
+    let page = views::page(&es, &Sel { ids: Some(ids.clone()), ..Default::default() }, "", FEW as usize);
+    let items: Vec<Value> = page["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| {
+            let mut x = x.clone();
+            let r = shown.iter().find(|r| x["id"] == json!(r.0));
+            x["known"] = json!(r.is_some_and(|r| r.1 == 6));
+            x["by"] = json!(r.and_then(|r| r.4.as_deref()).filter(|b| *b != "you"));
+            x
+        })
+        .collect();
+    let bytes: u64 = new.iter().map(|r| r.3).sum();
+    let secs = send::speed().map(|s| bytes / s.max(1));
+    Ok(json!({
+        "id": f.id, "name": f.name, "level": f.level, "as_of": now(), "items": items, "grid": page["grid"], "n": new.len(), "known": known, "bytes": bytes,
+        "secs": secs.unwrap_or(bytes / 1_250_000), "measured": secs.is_some(), "changed": es.iter().filter(|x| x.changed && x.tick == Tick::Go && ids.contains(&x.id)).count(),
+        "checking": e.counts(c)?.get(id).map(|x| x.fresh).unwrap_or(0), "too_many": too_many,
+    }))
+}
+
 pub(crate) fn looking_at(n: u64) -> String {
     if n == 1 { "Looking at 1 new item. The rest is safe.".into() } else { format!("Looking at {} new items. The rest is safe.", commas(n)) }
 }
@@ -1666,6 +2000,16 @@ pub(crate) fn looking_at(n: u64) -> String {
 fn status(e: &Inner, c: &Connection) -> Result<Value> {
     let n = e.counts(c)?;
     let folders = index::folders(c)?;
+    // What the disk and the index know is asked before `live` is taken:
+    // nothing below may ask for it a second time.
+    let (icloud, desktop_icon) = e.seen_files();
+    let sizes = waiting::sizes(c)?;
+    let size = |f: &index::Folder| sizes.get(&f.id).copied().unwrap_or(0);
+    let phone_folder = index::all_folders(c)?.iter().any(|f| matches!(f.kind.as_str(), "icloud" | "phone" | "google"));
+    let icloud_declined: bool = match &icloud {
+        Some(p) => c.query_row("SELECT EXISTS(SELECT 1 FROM declined WHERE path=?1)", [p.to_string_lossy()], |r| r.get(0))?,
+        None => false,
+    };
     let l = e.live.lock().unwrap();
     let t = now();
     let org = index::get::<String>(c, "organiser")?.unwrap_or_else(|| "the family organiser".into());
@@ -1678,6 +2022,8 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     let mut lost_drive = None;
     let (mut cloud, mut fresh) = (0, 0);
     let getting: (i64, i64) = c.query_row("SELECT COALESCE(SUM(state<>0),0),COUNT(*) FROM getting", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // per folder, in the same order: how many wait, whether they are few, how many are on their way
+    let mut each: Vec<(u64, bool, u64)> = vec![];
     let fs: Vec<Value> = folders
         .iter()
         .map(|f| {
@@ -1704,7 +2050,16 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
             safe_all += x.already;
             bytes_left += x.queued_bytes;
             let look = l.scanning.as_ref().filter(|s| s.0 == f.id).map(|s| json!({"done": s.1, "total": s.2}));
+            let asks = f.phase == phase::WATCHING && !f.auto;
+            let few = asks && f.connected && (1..=FEW).contains(&pending) && pending + x.known <= FEW;
+            let waiting_since: Option<i64> = if f.phase == phase::REPORT {
+                index::get(c, &format!("ready-{}", f.id)).ok().flatten()
+            } else {
+                (asks && pending > 0).then_some(x.oldest)
+            };
+            each.push((pending, few, x.queued));
             json!({
+                "few": few, "waiting_since": waiting_since,
                 "id": f.id, "name": f.name, "path": f.path, "level": f.level, "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
                 "already": x.already, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking, "fresh": x.fresh + put,
                 "sending": (x.queued > 0).then(|| json!({"done": done, "total": batch})), "looking": look, "asked_personal": f.asked_personal,
@@ -1778,22 +2133,102 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     } else if looking {
         ("moving", "Looking through your folders.".into())
     } else if folders.is_empty() {
-        ("calm", "Nothing is being watched yet.".into())
+        ("calm", "No folder has been added yet.".into())
     } else if fresh > 0 {
         ("calm", looking_at(fresh))
     } else {
         ("calm", "Everything is safe.".into())
     };
     let auto = folders.iter().any(|f| f.auto);
+
+    // everything that needs a yes, in the order to show it
+    let mut todo: Vec<Value> = vec![];
+    if state == "ok" {
+        let here: Vec<(&index::Folder, &(u64, bool, u64))> = folders.iter().zip(&each).filter(|x| x.0.connected).collect();
+        let mut ready: Vec<_> = here.iter().filter(|x| x.0.phase == phase::REPORT).collect();
+        ready.sort_by_key(|x| size(x.0));
+        todo.extend(ready.iter().map(|(f, x)| json!({"id": f.id, "screen": "report", "first": true, "n": x.0})));
+        todo.extend(here.iter().filter(|(f, x)| f.phase == phase::WATCHING && !f.auto && x.0 > 0).map(|(f, x)| json!({"id": f.id, "screen": if x.1 { "few" } else { "report" }, "first": false, "n": x.0})));
+        // a look that cannot end while the archive is out of reach is not waited for
+        if !l.offline {
+            let mut looks: Vec<_> = here.iter().filter(|x| x.0.phase == phase::LOOKING && !x.0.auto && !l.busy.contains(&x.0.path)).collect();
+            looks.sort_by_key(|x| (l.scanning.as_ref().is_none_or(|s| s.0 != x.0.id), size(x.0)));
+            todo.extend(looks.iter().map(|(f, x)| json!({"id": f.id, "screen": "scan", "first": true, "n": x.0})));
+        }
+    }
+    // why something agreed to would not go right now
+    let held_up = if l.disconnected {
+        Some("disconnected")
+    } else if l.waiting {
+        Some("unconfirmed")
+    } else if l.full {
+        Some("full")
+    } else if paused {
+        Some("paused")
+    } else if power_pause {
+        Some(if l.power.low_battery { "battery" } else { "metered" })
+    } else if l.offline {
+        Some("offline")
+    } else {
+        None
+    };
+    // what the server confirmed and the person has not seen yet, newest first
+    let done: Vec<Value> = index::get::<Vec<Value>>(c, "done")?
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| t - d["at"].as_i64().unwrap_or(0) < DONE_DAYS * DAY)
+        .filter_map(|d| {
+            let f = folders.iter().find(|f| d["folder"] == json!(f.id))?;
+            Some(json!({"folder": f.id, "name": f.name, "level": f.level, "n": d["n"], "short": d["short"], "at": d["at"], "ids": d["ids"], "names": d["names"], "more_names": d["more_names"]}))
+        })
+        .collect();
+    // the one offer to add without asking: only when nothing else is going on
+    let mut offer = Value::Null;
+    if state == "ok" && todo.is_empty() && lost_drive.is_none() && !l.full {
+        for (f, _) in folders.iter().zip(&each).filter(|(f, x)| f.phase == phase::WATCHING && f.connected && !f.auto && x.0 == 0 && x.2 == 0) {
+            let y = yes_of(c, &f.id)?;
+            let seen = y["seen"].as_i64().unwrap_or(0);
+            if y["state"] == "open" && (seen == 0 || t - seen < OFFER_DAYS * DAY) {
+                offer = json!({"id": f.id, "name": f.name, "level": f.level, "times": y["n"]});
+                break;
+            }
+        }
+    }
+    let started = index::get::<bool>(c, "started")?.unwrap_or(false);
+    let found = if index::get::<bool>(c, "findings_new")?.unwrap_or(false) { index::get::<Vec<Finding>>(c, "findings")?.map(|v| v.len()).unwrap_or(0) } else { 0 };
+    // The phone is the next step once the computer's own folders are in hand
+    // and nothing else wants attention. It claims nothing about safety, so
+    // sending and a pause do not hold it back.
+    let phone_next = state == "ok"
+        && started
+        && folders.iter().any(|f| f.phase == phase::WATCHING)
+        && reports == 0
+        && waiting_n == 0
+        && !folders.iter().any(|f| f.phase == phase::LOOKING)
+        && getting.1 == 0
+        && !l.finding
+        && l.importing.is_none()
+        && !l.full
+        && long_off.is_none()
+        && lost_drive.is_none()
+        && vanished.is_empty()
+        && found == 0
+        && l.trouble_text.is_none()
+        && !phone_folder
+        && index::get::<i64>(c, "google_set")?.is_none()
+        && !icloud_declined
+        && !index::get::<bool>(c, "phone_asked")?.unwrap_or(false)
+        && offer.is_null();
     Ok(json!({
+        "todo": todo, "held_up": held_up, "done": done, "offer": offer, "phone_next": phone_next, "contact": word("contact"), "desktop_icon": desktop_icon,
         "rev": e.rev.load(Relaxed), "state": state, "person": word("person"), "organiser": org, "tray": {"k": tray.0, "text": tray.1}, "banners": banners, "folders": fs,
         "safe": safe_all, "fresh": fresh, "large": index::get::<bool>(c, "large")?.unwrap_or(false), "checked_at": index::get::<i64>(c, "reached_at")?,
         "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "secs": bytes_left / send::speed().unwrap_or(1_250_000).max(1), "measured": send::speed().is_some(), "stuck": l.offline || l.full || paused || power_pause, "offline": l.offline && !(l.full || paused || power_pause)})),
         "getting": (getting.1 > 0).then(|| json!({"done": getting.0, "total": getting.1, "stuck": l.offline})),
-        "got": index::get::<Value>(c, "got")?, "last_done": index::get::<Value>(c, "last_done")?,
+        "got": index::get::<Value>(c, "got")?,
         "finding": l.finding.then_some(l.looked), "importing": l.importing.clone().map(|w| json!({"what": w, "n": l.looked})),
-        "found": if index::get::<bool>(c, "findings_new")?.unwrap_or(false) { index::get::<Vec<Finding>>(c, "findings")?.map(|v| v.len()).unwrap_or(0) } else { 0 },
-        "vanished": vanished, "paused": paused, "started": index::get::<bool>(c, "started")?.unwrap_or(false), "ask_first": index::get::<bool>(c, "ask_first")?,
+        "found": found,
+        "vanished": vanished, "paused": paused, "started": started, "ask_first": index::get::<bool>(c, "ask_first")?,
         "returning": have_own && !met && (folders.is_empty() || index::get::<bool>(c, "putting_back")?.unwrap_or(false)), "searched": index::get::<i64>(c, "searched_at")?.is_some(),
         "summary": if auto { send::weekly(c)? } else { None }, "version": reliquary_common::VERSION,
     }))

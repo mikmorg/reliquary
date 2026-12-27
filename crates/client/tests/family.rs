@@ -79,6 +79,20 @@ impl Home {
         p.ok("join", json!({"link": self.invite(who, false)}));
         p
     }
+    fn joined_with(&self, who: &str, t: Tuning) -> Pc {
+        let mut p = self.pc(who);
+        p.on_with(t);
+        p.ok("join", json!({"link": self.invite(who, false)}));
+        p
+    }
+    /// The organiser's line in the settings, as the server reads it at a start.
+    fn contact(&mut self, line: &str) {
+        let mut cfg = (*self.app.cfg).clone();
+        cfg.contact = reliquary_server::config::tidy(line);
+        self.down();
+        self.app.cfg = std::sync::Arc::new(cfg);
+        self.up();
+    }
 }
 
 struct Pc {
@@ -138,7 +152,7 @@ impl Pc {
     #[track_caller]
     fn agree(&self, id: &str) {
         let r = self.report(id);
-        self.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+        self.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
         self.folder(id, "everything safe", |f| f["phase"] == 2 && f["sending"].is_null());
     }
     fn write_and_add(&self) -> String {
@@ -157,6 +171,41 @@ impl Pc {
     }
     fn write(&self, rel: &str, body: &[u8]) {
         write(&self.root.join(rel), body)
+    }
+    /// A file that is there all at once, as a camera or a download leaves it.
+    fn drop_in(&self, rel: &str, body: &[u8]) {
+        let tmp = self.root.join("arriving").join(rel.replace('/', " "));
+        write(&tmp, body);
+        fs::create_dir_all(self.root.join(rel).parent().unwrap()).unwrap();
+        fs::rename(tmp, self.root.join(rel)).unwrap();
+    }
+    /// The app's own index, read beside it.
+    fn db(&self) -> rusqlite::Connection {
+        reliquary_client::index::open(&self.root.join("app")).unwrap()
+    }
+    fn setting(&self, k: &str) -> Value {
+        reliquary_client::index::get(&self.db(), k).unwrap().unwrap_or(Value::Null)
+    }
+    /// Notices not shown yet, of kinds like this: kind and text.
+    fn unshown(&self, like: &str) -> Vec<(String, String)> {
+        let c = self.db();
+        c.prepare("SELECT kind,text FROM notices WHERE shown IS NULL AND kind LIKE ?1 ORDER BY id").unwrap().query_map([like], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+    /// The next notice about something waiting for a yes, if one comes in time.
+    fn next_waiting(&self, secs: f32) -> Option<String> {
+        let t = Instant::now();
+        loop {
+            match self.e.as_ref().unwrap().take_notice_about() {
+                Some((kind, text)) if kind.starts_with("waiting-") => return Some(text),
+                Some(_) => {}
+                None if t.elapsed() > Duration::from_secs_f32(secs) => return None,
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+    #[track_caller]
+    fn pending(&self, id: &str, n: u64) -> Value {
+        self.folder(id, "new items to wait", |f| f["pending"] == n && f["checking"] == 0)
     }
     #[track_caller]
     fn mine_is(&self, n: u64) {
@@ -272,7 +321,7 @@ fn new_files_wait_unless_told_otherwise() {
     std::thread::sleep(Duration::from_millis(1100));
     pc.write("Pictures/c.jpg", b"c");
     pc.folder(&id, "c to wait too", |f| f["pending"] == 2);
-    pc.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
     pc.folder(&id, "b to be safe", |f| f["already"] == 2 && f["pending"] == 1);
     // from now on by itself, but not what was already waiting for a yes... until the next look
     pc.ok("set_auto", json!({"id": id, "on": true}));
@@ -348,7 +397,7 @@ fn interrupted_by_everything() {
     let id = pc.add("Pictures", "family");
     let r = pc.report(&id);
     h.down();
-    pc.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
     let s = pc.wait("the trouble to be noticed", |s| s["banners"].as_array().unwrap().iter().any(|b| b["id"] == "offline"));
     assert!(s["tray"]["text"].as_str().unwrap().contains("Nothing is lost"));
     // the app is closed, the server returns, the app starts again
@@ -384,7 +433,7 @@ fn left_over_uploads_sort_themselves_out() {
     left("b", b"what arrived was damaged", b"what XXX");
     let busy = left("c", b"still being received", b"still");
     h.app.busy.lock().unwrap().insert(busy.clone());
-    pc.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(pc.report(&id)["add"], 0, "nobody is asked again");
     h.app.busy.lock().unwrap().remove(&busy);
@@ -564,7 +613,7 @@ fn a_full_archive() {
     pc.write("Documents/new.jpg", b"not there yet");
     let docs = pc.add("Documents", "personal");
     let r = pc.report(&docs);
-    pc.ok("accept", json!({"id": docs, "as_of": r["as_of"]}));
+    pc.ok("accept", json!({"id": docs, "as_of": r["as_of"], "expect": r["add"]}));
     pc.folder(&docs, "the one it holds to be settled", |f| f["already"] == 1 && f["pending"] == 0 && !f["sending"].is_null());
     std::thread::sleep(Duration::from_millis(800));
     assert!(!h.app.store.blob(&reliquary_common::hash_bytes(b"not there yet")).exists());
@@ -738,7 +787,7 @@ fn the_search_and_its_questions() {
     let e = pc.call("add_folder", json!({"path": pc.root, "level": "family"})).unwrap_err();
     assert!(e.contains("everything of yours"), "{e}");
     let e = pc.call("add_folder", json!({"path": pc.root.join("Pictures"), "level": "family"})).unwrap_err();
-    assert!(e.contains("watched already"), "{e}");
+    assert!(e.contains("added already"), "{e}");
 }
 
 #[test]
@@ -770,7 +819,7 @@ fn disconnected_paused_and_rules_from_home() {
     let id = pc.add("Pictures", "family");
     pc.ok("pause", json!({"until": "tomorrow"}));
     let r = pc.report(&id);
-    pc.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
     std::thread::sleep(Duration::from_millis(700));
     let s = pc.status();
     assert_eq!((s["tray"]["text"].as_str(), s["folders"][0]["already"].as_u64()), (Some("Paused until tomorrow."), Some(0)));
@@ -1010,7 +1059,7 @@ fn stop_that_was_a_mistake() {
     let id = pc.add("Pictures", "family");
     pc.ok("pause", json!({"until": "hour"}));
     let r = pc.report(&id);
-    pc.ok("accept", json!({"id": id, "as_of": r["as_of"]}));
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
     let s = pc.status();
     assert_eq!((&s["sending"]["total"], s["sending"]["secs"].is_u64()), (&json!(60), true));
     assert_eq!(pc.ok("stop_sending", json!({"id": id})), 60);
@@ -1200,13 +1249,16 @@ fn two_people_share_a_computer() {
     ok(&hub, "answer", json!({"ask_first": true, "answers": [{"path": at("Pictures"), "choice": "family", "who": 0}, {"path": at("Scans"), "choice": "personal", "who": 1}]}));
     let s = until(&hub, "both reports", &|s| (0..2).all(|i| s["people"][i]["folders"][0]["phase"] == 1));
     assert_eq!((&s["people"][0]["folders"][0]["name"], &s["people"][1]["folders"][0]["name"]), (&json!("Pictures"), &json!("Scans")));
+    // what needs a yes is each one's own
+    let todo = |s: &Value, i: usize| s["people"][i]["todo"].as_array().unwrap().iter().map(|t| t["id"].clone()).collect::<Vec<_>>();
+    assert_eq!((todo(&s, 0), todo(&s, 1)), (vec![s["people"][0]["folders"][0]["id"].clone()], vec![s["people"][1]["folders"][0]["id"].clone()]));
     // a folder belongs to one of them
     let e = hub.call("add_folder", json!({"who": 0, "path": root.join("Scans"), "level": "family"})).unwrap_err();
     assert!(e.contains("José's already"), "{e}");
     for i in 0..2 {
         let id = s["people"][i]["folders"][0]["id"].clone();
         let r = ok(&hub, "report", json!({"who": i, "id": id}));
-        ok(&hub, "accept", json!({"who": i, "id": id, "as_of": r["as_of"]}));
+        ok(&hub, "accept", json!({"who": i, "id": id, "as_of": r["as_of"], "expect": r["add"]}));
     }
     until(&hub, "both safe", &|s| (0..2).all(|i| s["people"][i]["safe"] == 13));
     let st = admin::status(&h.data).unwrap();
@@ -1222,6 +1274,69 @@ fn two_people_share_a_computer() {
     let id = s["people"][1]["folders"][0]["id"].clone();
     let g = ok(&hub, "group", json!({"who": 1, "id": id, "sel": {"sub": "."}}));
     assert_eq!(g["total"], 13);
+    // a notice says whose things it is about, unless it is about the computer
+    // the app has only just started: written again until it has begun to notice changes
+    let t = Instant::now();
+    let s = loop {
+        write(&root.join("Scans/new.pdf"), b"a new scan");
+        let seen = Instant::now();
+        let s = loop {
+            let s = ok(&hub, "status", json!({}));
+            if s["people"][1]["folders"][0]["pending"] == 1 || seen.elapsed() > Duration::from_secs(4) {
+                break s;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        };
+        if s["people"][1]["folders"][0]["pending"] == 1 {
+            break s;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "waited for his new scan to wait: {s:#}");
+    };
+    assert_eq!((todo(&s, 0), todo(&s, 1)), (vec![], vec![id.clone()]), "hers never names his folder");
+    let index_of = |n: usize| reliquary_client::index::open(&root.join("app").join(if n == 0 { "engine".to_string() } else { format!("engine-{}", n + 1) })).unwrap();
+    reliquary_client::index::notice(&index_of(0), "found", "Found 1 more collection on this computer that could be kept safe.").unwrap();
+    let mut said = vec![];
+    let t = Instant::now();
+    while !said.iter().any(|n: &reliquary_client::hub::Notice| n.about.starts_with("waiting-")) {
+        match hub.take_notice(false) {
+            Some(n) => said.push(n),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+        assert!(t.elapsed() < Duration::from_secs(10), "waited for the notice about his scan");
+    }
+    for n in &said {
+        match n.about.split('-').next().unwrap() {
+            "waiting" => assert_eq!((n.who, n.text.as_str()), (1, "José: 1 new item in Scans is waiting for your OK.")),
+            "found" => assert_eq!((n.who, n.text.as_str()), (0, "Found 1 more collection on this computer that could be kept safe.")),
+            _ => assert!(n.text.starts_with(["Maria: ", "José: "][n.who]), "{}", n.text),
+        }
+    }
+    assert!(said.iter().any(|n| n.about == "found"), "the search's notice was among them");
+    // the one notice a day is the computer's: hers today means his waits
+    drop(hub);
+    let hub = Hub::start(&root.join("app"), Places::under(&root), Tuning { notice_gap: 3, ..quick() }).unwrap();
+    for n in 0..2 {
+        reliquary_client::index::notice(&index_of(n), "weekly", "This week, 1 new item from somewhere was added.").unwrap();
+    }
+    let unshown = |n: usize| index_of(n).query_row("SELECT COUNT(*) FROM notices WHERE shown IS NULL", [], |r| r.get::<_, i64>(0)).unwrap();
+    use chrono::Timelike;
+    // notices keep to the daytime, and so does this part
+    if (9..20).contains(&chrono::Local::now().hour()) {
+        let his = unshown(1);
+        let t = Instant::now();
+        let first = loop {
+            match hub.take_notice(false) {
+                Some(n) => break n,
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+            assert!(t.elapsed() < Duration::from_secs(10), "waited for the first of the two");
+        };
+        assert_eq!((first.who, first.text.starts_with("Maria: ")), (0, true));
+        assert!(hub.take_notice(false).is_none(), "his is not shown right after hers");
+        assert_eq!((unshown(0), unshown(1)), (0, his));
+        std::thread::sleep(Duration::from_millis(3200));
+        assert_eq!(hub.take_notice(false).map(|n| n.who), Some(1), "but it is, later");
+    }
 }
 
 // ---------------------------------------------------------------- after the code review
@@ -1277,7 +1392,7 @@ impl Shared {
     #[track_caller]
     fn agree(&self, who: usize, id: &str) {
         let r = self.ok("report", json!({"who": who, "id": id}));
-        self.ok("accept", json!({"who": who, "id": id, "as_of": r["as_of"]}));
+        self.ok("accept", json!({"who": who, "id": id, "as_of": r["as_of"], "expect": r["add"]}));
         self.wait("all of it to be safe", |s| s["people"][who]["folders"].as_array().unwrap().iter().any(|f| f["id"] == id && f["phase"] == 2 && f["sending"].is_null()));
     }
     fn write(&self, rel: &str, body: &[u8]) {
@@ -1475,4 +1590,698 @@ fn the_clock_speaks_for_both() {
     });
     said.push(s.ok("status", json!({}))["tray"]["text"].clone());
     assert_eq!(said, ["1 new item is waiting for your OK."]);
+}
+
+// ---------------------------------------------------------------- after the first relative tried it
+
+/// A real picture, large enough to count as a photo.
+fn photo(seed: u32) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(2654435761).wrapping_add(1);
+    let img = image::RgbImage::from_fn(400, 300, |_, _| {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        image::Rgb([x as u8, (x >> 8) as u8, (x >> 16) as u8])
+    });
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+    let v = out.into_inner();
+    assert!(v.len() > 20_000, "{}", v.len());
+    v
+}
+
+fn ids_of(v: &Value) -> Vec<i64> {
+    v["items"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect()
+}
+fn todo_of(s: &Value) -> Vec<(String, String, bool)> {
+    s["todo"].as_array().unwrap().iter().map(|t| (t["id"].as_str().unwrap().to_string(), t["screen"].as_str().unwrap().to_string(), t["first"].as_bool().unwrap())).collect()
+}
+
+#[test]
+fn one_report_leads_to_the_next() {
+    let mut h = Home::new();
+    let pc = h.joined("Maria");
+    // found together, and the largest is named first
+    let mut found = vec![];
+    for (name, n) in [("Slides", 9), ("Letters", 5), ("Genealogy", 2)] {
+        for i in 0..n {
+            pc.write(&format!("{name}/{i}.docx"), format!("{name} {i}").as_bytes());
+        }
+        found.push(json!({"name": name, "path": pc.root.join(name), "place": "", "count": n, "what": "", "years": "", "level": "personal", "kind": "plain"}));
+    }
+    let answers: Vec<Value> = found.iter().map(|f| json!({"path": f["path"], "choice": "personal"})).collect();
+    pc.ok("answer", json!({"findings": found, "answers": answers, "ask_first": true}));
+    let s = pc.wait("all three reports", |s| s["folders"].as_array().unwrap().iter().all(|f| f["phase"] == 1));
+    let id = |name: &str| s["folders"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    let (slides, letters, genealogy) = (id("Slides"), id("Letters"), id("Genealogy"));
+    // each left its word as its report became ready: the smallest was first
+    let c = pc.db();
+    let order: Vec<String> = c.prepare("SELECT kind FROM notices ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(order.first(), Some(&format!("waiting-{genealogy}")), "{order:?}");
+    let report = |id: &String| (id.clone(), "report".to_string(), true);
+    assert_eq!(todo_of(&s), [report(&genealogy), report(&letters), report(&slides)]);
+    assert_eq!(s["todo"][0]["n"], 2);
+    assert!(s["folders"].as_array().unwrap().iter().all(|f| f["waiting_since"].is_i64() && f["few"] == false), "{s}");
+    pc.agree(&genealogy);
+    assert_eq!(todo_of(&pc.status()), [report(&letters), report(&slides)]);
+    pc.agree(&slides);
+    pc.agree(&letters);
+    assert_eq!(pc.status()["todo"], json!([]));
+    // one that adds by itself is never asked about: from looking straight to looked after
+    for i in 0..3 {
+        pc.write(&format!("Music/{i}.mp3"), format!("song {i}").as_bytes());
+    }
+    let music = json!({"name": "Music", "path": pc.root.join("Music"), "place": "", "count": 3, "what": "", "years": "", "level": "personal", "kind": "plain"});
+    pc.ok("answer", json!({"findings": [music], "answers": [{"path": pc.root.join("Music"), "choice": "personal"}], "ask_first": false}));
+    let t = Instant::now();
+    loop {
+        let s = pc.status();
+        let f = s["folders"].as_array().unwrap().iter().find(|f| f["name"] == "Music").unwrap();
+        assert!(f["phase"] != 1 && s["todo"] == json!([]), "{s}");
+        if f["phase"] == 2 && f["already"] == 3 && f["sending"].is_null() {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "{s}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // out of reach: a look that cannot end is not something to wait for on screen
+    h.down();
+    pc.wait("to notice", |s| s["held_up"] == "offline");
+    pc.write("Later/a.docx", b"later");
+    let later = pc.ok("add_folder", json!({"path": pc.root.join("Later"), "level": "personal", "by_hand": true}));
+    for _ in 0..30 {
+        let s = pc.status();
+        let f = s["folders"].as_array().unwrap().iter().find(|f| f["id"] == later).unwrap();
+        assert!(f["phase"] == 0 && s["todo"] == json!([]), "{s}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // within reach again, it is: the window shows the look until its report is ready
+    h.up();
+    pc.wait("the look to be shown", |s| s["todo"] == json!([{"id": later, "screen": "scan", "first": true, "n": 0}]));
+}
+
+#[test]
+fn a_yes_covers_what_was_shown_and_no_more() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for i in 0..3 {
+        pc.write(&format!("Pictures/{i}.jpg"), format!("photo {i}").as_bytes());
+    }
+    let id = pc.add("Pictures", "family");
+    let r = pc.report(&id);
+    assert_eq!(r["add"], 3);
+    // the look finds one more in the moment between the report and the yes
+    let c = pc.db();
+    c.execute(
+        "INSERT INTO files(folder,rel,dir,name,size,mtime,mtime_ns,hash,state,since) VALUES(?1,'late.jpg','','late.jpg',4,1,1,?2,5,?3)",
+        (&id, reliquary_common::hash_bytes(b"late"), r["as_of"].as_i64()),
+    )
+    .unwrap();
+    let queued = || c.query_row("SELECT COUNT(*) FROM files WHERE state=7", [], |r| r.get::<_, i64>(0)).unwrap();
+    let e = pc.call("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]})).unwrap_err();
+    assert_eq!(e, "Something changed while you were looking. Here it is again.");
+    assert_eq!((queued(), pc.status()["folders"][0]["phase"].as_i64()), (0, Some(1)), "nothing was sent or agreed to");
+    let again = pc.report(&id);
+    assert_eq!(again["add"], 4, "the next report counts it");
+    // a yes says when it was given and to how many
+    for a in [json!({"id": id, "as_of": again["as_of"]}), json!({"id": id, "expect": 4}), json!({"id": id})] {
+        assert!(pc.call("accept", a).unwrap_err().contains("Something is missing"));
+    }
+    assert_eq!(queued(), 0);
+    assert_eq!(pc.ok("accept", json!({"id": id, "as_of": again["as_of"], "expect": 4})), json!({"n": 4, "added": 4}));
+}
+
+#[test]
+fn a_few_new_items_go_exactly_as_shown() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    pc.write("Pictures/1.jpg", &photo(1));
+    pc.write("Pictures/2.jpg", &photo(2));
+    let id = pc.add("Pictures", "family");
+    assert_eq!(pc.status()["folders"][0]["few"], false, "a first report is a report");
+    assert_eq!(pc.ok("few", json!({"id": id}))["too_many"], true);
+    pc.agree(&id);
+    for i in 3..6 {
+        pc.drop_in(&format!("Pictures/{i}.jpg"), &photo(i));
+    }
+    assert_eq!(pc.pending(&id, 3)["few"], true);
+    let s = pc.status();
+    assert_eq!(s["todo"], json!([{"id": id, "screen": "few", "first": false, "n": 3}]));
+    let few = pc.ok("few", json!({"id": id}));
+    let shown = ids_of(&few);
+    assert_eq!((&few["n"], &few["known"], &few["too_many"], &few["grid"], &few["name"], &few["level"]), (&json!(3), &json!(0), &json!(false), &json!(true), &json!("Pictures"), &json!("family")), "{few}");
+    assert_eq!(few["items"].as_array().unwrap().iter().map(|x| (x["name"].as_str().unwrap(), x["tick"].as_str().unwrap(), x["known"].as_bool().unwrap())).collect::<Vec<_>>(), [("3.jpg", "go", false), ("4.jpg", "go", false), ("5.jpg", "go", false)]);
+    assert_eq!(ids_of(&pc.ok("group", json!({"id": id, "sel": {"ids": shown}}))), shown, "the same ones in the same order as the large view");
+    // unticked on that screen: they stay where they were, held back
+    for i in &shown {
+        pc.ok("hold", json!({"id": id, "file": i}));
+    }
+    let held = pc.ok("few", json!({"id": id, "keep": shown}));
+    assert_eq!((ids_of(&held), &held["n"], &held["too_many"]), (shown.clone(), &json!(0), &json!(false)));
+    assert!(held["items"].as_array().unwrap().iter().all(|x| x["tick"] == "held"), "{held}");
+    assert_eq!(pc.ok("few", json!({"id": id}))["too_many"], true, "without them there is nothing to show");
+    for i in &shown {
+        pc.ok("put_back", json!({"id": id, "file": i}));
+    }
+    // a yes to two of the three
+    let few = pc.ok("few", json!({"id": id}));
+    assert_eq!(few["n"], 3);
+    let accept = |as_of: &Value, expect: u64, only: Value| pc.call("accept", json!({"id": id, "as_of": as_of, "expect": expect, "only": only}));
+    assert_eq!(accept(&few["as_of"], 2, json!(shown[..2])).unwrap(), json!({"n": 2, "added": 2}));
+    pc.drop_in("Pictures/6.jpg", &photo(6));
+    pc.folder(&id, "two safe and two waiting", |f| f["already"] == 4 && f["pending"] == 2 && f["sending"].is_null() && f["checking"] == 0);
+    let blob = |n: u32| h.app.store.blob(&reliquary_common::hash_bytes(&photo(n))).exists();
+    assert_eq!([3, 4, 5, 6].map(blob), [true, true, false, false], "the third, and one that came after, still wait");
+    // one of those shown has been held back meanwhile: nothing goes
+    let few = pc.ok("few", json!({"id": id}));
+    let both = ids_of(&few);
+    assert_eq!((both.len(), both[0]), (2, shown[2]));
+    pc.ok("hold", json!({"id": id, "file": shown[2]}));
+    assert!(accept(&few["as_of"], 2, json!(both)).unwrap_err().contains("changed while you were looking"));
+    assert!(accept(&few["as_of"], 1, json!([shown[2]])).unwrap_err().contains("changed while you were looking"));
+    // nor when one more is new than was ticked
+    assert!(accept(&few["as_of"], 2, json!([both[1]])).unwrap_err().contains("changed while you were looking"));
+    pc.ok("undo", json!({}));
+    let few = pc.ok("few", json!({"id": id}));
+    // a yes to nothing, a yes that does not say to which, and one to a first report
+    assert_eq!(accept(&few["as_of"], 0, json!([])).unwrap(), json!({"n": 0, "added": 0}));
+    assert!(accept(&few["as_of"], 2, json!("all")).unwrap_err().contains("Something is missing (only)"));
+    pc.write("Documents/a.pdf", b"a");
+    let docs = pc.add("Documents", "personal");
+    let r = pc.report(&docs);
+    let one = pc.ok("group", json!({"id": docs, "sel": {"sub": "."}}));
+    assert!(pc.call("accept", json!({"id": docs, "as_of": r["as_of"], "expect": 1, "only": ids_of(&one)})).is_err(), "a first report is agreed to as a whole");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!([5, 6].map(blob), [false, false]);
+    let s = pc.status();
+    assert_eq!((&s["folders"][0]["pending"], &s["folders"][0]["already"], &s["folders"][1]["phase"]), (&json!(2), &json!(4), &json!(1)), "{s}");
+    // something the family already has from someone else: shown, and not sent again
+    let dad = h.joined("Dad");
+    dad.write("Pictures/x.jpg", &photo(77));
+    let theirs = dad.add("Pictures", "family");
+    dad.agree(&theirs);
+    pc.drop_in("Pictures/from dad.jpg", &photo(77));
+    let t = Instant::now();
+    let few = loop {
+        let f = pc.ok("few", json!({"id": id}));
+        if f["known"] == 1 {
+            break f;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "{f}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!((&few["n"], &few["too_many"], few["items"].as_array().unwrap().len()), (&json!(2), &json!(false), 3), "{few}");
+    let known = few["items"].as_array().unwrap().iter().find(|x| x["known"] == true).unwrap();
+    assert_eq!((&known["name"], &known["by"], &known["tick"]), (&json!("from dad.jpg"), &json!("Dad"), &json!("safe")));
+    assert_eq!(pc.status()["folders"][0]["few"], true);
+    assert_eq!(accept(&few["as_of"], 0, json!([known["id"]])).unwrap(), json!({"n": 1, "added": 0}));
+    pc.folder(&id, "it to be kept under her name too", |f| f["already"] == 5 && f["pending"] == 2 && f["sending"].is_null());
+    let t = Instant::now();
+    while at_home(&h, "from dad.jpg") != [("Maria".to_string(), "family".to_string())] {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // more than a screenful is a report again
+    for i in 10..21 {
+        pc.drop_in(&format!("Pictures/more {i}.jpg"), format!("more {i}").as_bytes());
+    }
+    let f = pc.pending(&id, 13);
+    assert_eq!(f["few"], false);
+    assert_eq!(pc.ok("few", json!({"id": id}))["too_many"], true);
+    // the first report that still waits comes before it
+    assert_eq!(pc.status()["todo"], json!([{"id": docs, "screen": "report", "first": true, "n": 1}, {"id": id, "screen": "report", "first": false, "n": 13}]));
+}
+
+#[test]
+fn what_was_just_made_safe_is_shown_until_seen() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for i in 0..3 {
+        pc.write(&format!("Pictures/{i}.jpg"), &photo(i));
+    }
+    let id = pc.add("Pictures", "family");
+    let yes = |id: &str| {
+        let r = pc.report(id);
+        pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
+    };
+    pc.ok("pause", json!({"until": "hour"}));
+    yes(&id);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(pc.status()["done"], json!([]), "nothing is safe before the archive says so");
+    pc.ok("resume", json!({}));
+    let s = pc.wait("word that they are safe", |s| s["done"].as_array().unwrap().len() == 1);
+    let d = &s["done"][0];
+    assert_eq!((&d["folder"], &d["name"], &d["level"], &d["n"], &d["short"], &d["more_names"]), (&json!(id), &json!("Pictures"), &json!("family"), &json!(3), &json!(0), &json!(0)), "{d}");
+    let ids: Vec<i64> = d["ids"].as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect();
+    assert_eq!((ids.len(), d["names"].as_array().unwrap().len()), (3, 3));
+    for i in ids {
+        assert!(pc.e.as_ref().unwrap().thumb("f", i, 128).is_some(), "there is a picture of each to show");
+    }
+    // what follows from the same folder joins it
+    pc.drop_in("Pictures/3.jpg", &photo(3));
+    pc.drop_in("Pictures/4.jpg", &photo(4));
+    pc.pending(&id, 2);
+    pc.agree(&id);
+    let s = pc.wait("both in one", |s| s["done"][0]["n"] == 5);
+    assert_eq!((s["done"].as_array().unwrap().len(), s["done"][0]["ids"].as_array().unwrap().len(), &s["done"][0]["more_names"]), (1, 5, &json!(2)));
+    // one of three is held back after the yes: the number is what the archive confirmed
+    for i in 0..3 {
+        pc.write(&format!("Album/{i}.jpg"), &photo(20 + i));
+    }
+    let album = pc.add("Album", "family");
+    pc.ok("pause", json!({"until": "hour"}));
+    yes(&album);
+    let g = pc.ok("group", json!({"id": album, "sel": {"sub": "."}}));
+    pc.ok("hold", json!({"id": album, "file": g["items"][0]["id"]}));
+    pc.ok("resume", json!({}));
+    let s = pc.wait("the album", |s| s["done"][0]["folder"] == json!(album));
+    assert_eq!((&s["done"][0]["n"], &s["done"][0]["short"], s["done"].as_array().unwrap().len()), (&json!(2), &json!(1), 2), "{s}");
+    assert_eq!(pc.unshown(&format!("finished-{album}")), [(format!("finished-{album}"), "2 items from Album are safe in the family archive.".to_string())]);
+    // papers have no picture to show, so their names are there
+    for n in ["Tax return 2020.docx", "letter.docx", "list.txt", "notes.txt"] {
+        pc.write(&format!("Documents/{n}"), n.as_bytes());
+    }
+    let docs = pc.add("Documents", "personal");
+    pc.agree(&docs);
+    let s = pc.wait("the papers", |s| s["done"][0]["folder"] == json!(docs));
+    let d = &s["done"][0];
+    assert_eq!((&d["ids"], d["names"].as_array().unwrap().len(), &d["more_names"], &d["n"], &d["level"]), (&json!([]), 3, &json!(1), &json!(4), &json!("personal")), "{d}");
+    // seen: only what was on screen goes, and only its notice
+    pc.ok("seen_done", json!({"upto": 0}));
+    let done = pc.status()["done"].as_array().unwrap().clone();
+    assert_eq!((done.len(), pc.unshown("finished-%").len()), (3, 3));
+    let at = |d: &Value| d["at"].as_i64().unwrap();
+    let first = done.iter().map(at).min().unwrap();
+    pc.ok("seen_done", json!({"upto": first}));
+    let mut left: Vec<String> = done.iter().filter(|d| at(d) > first).map(|d| format!("finished-{}", d["folder"].as_str().unwrap())).collect();
+    assert_eq!(pc.status()["done"].as_array().unwrap().len(), left.len());
+    let mut notices: Vec<String> = pc.unshown("finished-%").into_iter().map(|n| n.0).collect();
+    left.sort();
+    notices.sort();
+    assert_eq!(notices, left);
+    pc.ok("seen_done", json!({"upto": done.iter().map(at).max().unwrap()}));
+    assert_eq!((pc.status()["done"].clone(), pc.unshown("finished-%")), (json!([]), vec![]));
+    assert!(pc.call("seen_done", json!({})).is_err());
+    // a folder that adds by itself has its weekly summary, and no box
+    pc.ok("set_auto", json!({"id": docs, "on": true}));
+    pc.drop_in("Documents/new.docx", b"new");
+    pc.folder(&docs, "it to go by itself", |f| f["already"] == 5 && f["pending"] == 0 && f["sending"].is_null());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!((pc.status()["done"].clone(), pc.unshown("finished-%")), (json!([]), vec![]));
+}
+
+#[test]
+fn waiting_is_remembered_twice_and_then_left_alone() {
+    let twice = || {
+        let h = Home::new();
+        let pc = h.joined_with("Maria", Tuning { remind: 3, nudge: 0, settle: 0, ..quick() });
+        pc.write("Pictures/a.jpg", b"a");
+        let id = pc.add("Pictures", "family");
+        pc.agree(&id);
+        pc.drop_in("Pictures/b.jpg", b"b");
+        pc.pending(&id, 1);
+        assert_eq!(pc.next_waiting(2.0).expect("a notice at once"), "1 new item in Pictures is waiting for your OK.");
+        let old = "1 new item in Pictures has been waiting for your OK for a week. It is not in the family archive yet. Open Family archive to look at it.";
+        assert_eq!(pc.next_waiting(7.0).expect("a reminder"), old);
+        assert_eq!(pc.next_waiting(10.0).expect("a second and last one"), old);
+        assert_eq!(pc.next_waiting(7.0), None, "and then it is left alone");
+        assert_eq!(pc.setting("reminded")["stage"], 2);
+        // the organiser hears how long, not what
+        let status: String = db::open(&h.data).unwrap().query_row("SELECT status FROM computers", [], |r| r.get(0)).unwrap();
+        let v: Value = serde_json::from_str(&status).unwrap();
+        assert!(v["waiting"] == 1 && v["waiting_secs"].as_u64() >= Some(10), "{status}");
+    };
+    let the_rest = || {
+        let h = Home::new();
+        let pc = h.joined_with("Maria", Tuning { nudge: 0, settle: 0, ..quick() });
+        pc.write("Pictures/a.jpg", b"a");
+        pc.write("Documents/b.pdf", b"b");
+        let (p, d) = (pc.add("Pictures", "family"), pc.add("Documents", "personal"));
+        pc.agree(&p);
+        pc.agree(&d);
+        let settle = || std::thread::sleep(Duration::from_millis(400));
+        // two folders, one notice
+        pc.drop_in("Pictures/new.jpg", b"new picture");
+        pc.drop_in("Documents/new.pdf", b"new paper");
+        pc.pending(&p, 1);
+        pc.pending(&d, 1);
+        settle();
+        assert_eq!(pc.next_waiting(2.0).unwrap(), "2 new items in 2 folders are waiting for your OK.");
+        assert_eq!(pc.unshown("waiting-%"), [], "one speaks for both");
+        // a yes in between: there is nothing left to mention
+        pc.drop_in("Pictures/c.jpg", b"c");
+        pc.pending(&p, 2);
+        settle();
+        assert_eq!(pc.unshown("waiting-%").len(), 1);
+        pc.agree(&p);
+        pc.agree(&d);
+        assert_eq!(pc.next_waiting(1.0), None);
+        // everything held back: what was about to be said is not
+        pc.drop_in("Pictures/e.jpg", b"e");
+        let since = pc.pending(&p, 1)["waiting_since"].as_i64().unwrap();
+        settle();
+        let item = pc.ok("few", json!({"id": p}))["items"][0]["id"].clone();
+        pc.ok("hold", json!({"id": p, "file": item}));
+        assert_eq!(pc.unshown("waiting-%").len(), 1);
+        assert_eq!((pc.next_waiting(1.0), pc.unshown("waiting-%")), (None, vec![]));
+        assert_eq!(pc.status()["folders"][0]["waiting_since"], Value::Null);
+        // put back: it has waited since then, not since it was found
+        std::thread::sleep(Duration::from_millis(1100));
+        let before = reliquary_client::now();
+        pc.ok("put_back", json!({"id": p, "file": item}));
+        let again = pc.pending(&p, 1)["waiting_since"].as_i64().unwrap();
+        assert!(again >= before && again > since, "{since} {before} {again}");
+        // "Not now" takes back what has not been said yet, and puts the reminder off
+        pc.drop_in("Pictures/f.jpg", b"f");
+        pc.pending(&p, 2);
+        settle();
+        assert_eq!(pc.unshown("waiting-%").len(), 1);
+        pc.ok("not_now", json!({}));
+        assert_eq!(pc.unshown("waiting-%"), []);
+        assert!(pc.setting("reminded")["at"].as_i64() >= Some(before));
+        // a folder that adds by itself has nothing waiting
+        pc.agree(&p);
+        pc.ok("set_auto", json!({"id": d, "on": true}));
+        pc.drop_in("Documents/g.pdf", b"g");
+        pc.folder(&d, "it to go by itself", |f| f["already"] == 3 && f["pending"] == 0 && f["sending"].is_null());
+        assert_eq!((pc.next_waiting(1.0), pc.unshown("waiting-%")), (None, vec![]));
+    };
+    std::thread::scope(|s| {
+        s.spawn(twice);
+        s.spawn(the_rest);
+    });
+}
+
+#[test]
+fn a_report_nobody_agreed_to_is_mentioned() {
+    let h = Home::new();
+    let mut pc = h.joined_with("Maria", Tuning { nudge: 3600, ..quick() });
+    pc.write("Pictures/a.jpg", b"a");
+    let p = pc.add("Pictures", "family");
+    let t = Instant::now();
+    while pc.unshown("waiting-%").is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(5), "a word that the report is ready");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let e = pc.e.as_ref().unwrap();
+    assert_eq!(e.take_notice_when(true, 0), None, "not while they are looking at it");
+    assert_eq!(e.take_notice_when(false, 0), None, "nor in the hour after");
+    let tail = "Nothing is sent until you say yes. Open Family archive to look.";
+    pc.off();
+    pc.on_with(Tuning { nudge: 0, ..quick() });
+    assert_eq!(pc.e.as_ref().unwrap().take_notice_when(true, 0), None);
+    assert_eq!(pc.next_waiting(2.0).unwrap(), format!("Pictures is ready to add to the family archive. {tail}"));
+    pc.write("Documents/b.pdf", b"b");
+    let d = pc.add("Documents", "personal");
+    assert_eq!(pc.next_waiting(3.0).unwrap(), format!("Pictures and 1 more folder are ready to add to the family archive. {tail}"));
+    // and once more when it has been lying there
+    pc.off();
+    pc.on_with(Tuning { nudge: 0, remind: 3, ..quick() });
+    assert_eq!(pc.next_waiting(9.0).unwrap(), format!("Pictures and 1 more folder have been ready to add to the family archive, the first for a week. {tail}"));
+    // after a yes there is nothing to say, nor about a folder left out after all
+    pc.agree(&p);
+    pc.ok("stop", json!({"id": d}));
+    assert_eq!(pc.next_waiting(4.5), None);
+    assert_eq!(pc.status()["folders"].as_array().unwrap().len(), 1);
+    let row: (bool, i64) = pc.db().query_row("SELECT stopped,phase FROM folders WHERE id=?1", [&d], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(row, (true, 1), "it is remembered, so that no folder around it takes it in");
+}
+
+#[test]
+fn adding_without_asking_is_offered_once_it_is_earned() {
+    // a folder with something in it, agreed to: that first yes does not count
+    fn begin(pc: &Pc, name: &str) -> String {
+        pc.write(&format!("{name}/first.jpg"), name.as_bytes());
+        let id = pc.add(name, "family");
+        pc.agree(&id);
+        id
+    }
+    // one more new item in each of these folders, and a yes to each
+    fn round(pc: &Pc, n: &mut u32, folders: &[(&str, &String)]) {
+        *n += 1;
+        for (name, _) in folders {
+            pc.drop_in(&format!("{name}/{n}.jpg"), format!("{name} {n}").as_bytes());
+        }
+        for (_, id) in folders {
+            pc.pending(id, 1);
+        }
+        for (_, id) in folders {
+            pc.agree(id);
+        }
+    }
+    // something new arrives and is held back instead
+    fn hold_one(pc: &Pc, n: &mut u32, name: &str, id: &String) {
+        *n += 1;
+        pc.drop_in(&format!("{name}/not this {n}.jpg"), format!("{name} not this {n}").as_bytes());
+        pc.pending(id, 1);
+        let item = pc.ok("few", json!({"id": id}))["items"][0]["id"].clone();
+        pc.ok("hold", json!({"id": id, "file": item}));
+    }
+    let main = || {
+        let h = Home::new();
+        let pc = h.joined_with("Maria", Tuning { earn_gap: 0, settle: 0, ..quick() });
+        let (f1, f2, f3, f4) = (begin(&pc, "One"), begin(&pc, "Two"), begin(&pc, "Three"), begin(&pc, "Four"));
+        let (one, two, three, four) = (("One", &f1), ("Two", &f2), ("Three", &f3), ("Four", &f4));
+        let yes = |id: &String| pc.setting(&format!("yes-{id}"));
+        let offer = || pc.status()["offer"].clone();
+        let n = &mut 0;
+        assert_eq!(yes(&f1), Value::Null);
+        round(&pc, n, &[one, two, three, four]);
+        round(&pc, n, &[one, two, three, four]);
+        assert_eq!((&yes(&f1)["n"], &yes(&f4)["n"]), (&json!(2), &json!(2)));
+        // "stop, that was a mistake" starts the count again
+        assert_eq!(pc.ok("stop_sending", json!({"id": f4})), 0);
+        assert_eq!(yes(&f4)["n"], 0);
+        round(&pc, n, &[one, two, three, four]);
+        // and so does holding something back
+        hold_one(&pc, n, "Two", &f2);
+        assert_eq!(yes(&f2)["n"], 0);
+        round(&pc, n, &[one, three, four]);
+        assert_eq!(offer(), Value::Null, "four are not five");
+        round(&pc, n, &[one, two, three, four]);
+        assert_eq!(offer(), json!({"id": f1, "name": "One", "level": "family", "times": 5}));
+        // and so does wanting something out of the archive again
+        assert_eq!(yes(&f4)["n"], 3);
+        let t = Instant::now();
+        while pc.call("ask_remove", json!({"id": f4})).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(yes(&f4)["n"], 0);
+        // not while something new waits
+        pc.drop_in("One/waits.jpg", b"it waits");
+        pc.pending(&f1, 1);
+        assert_eq!(offer(), Value::Null);
+        pc.agree(&f1);
+        assert_eq!(offer()["times"], 6);
+        // no: it stays as it is, the offer is gone, and the next one earned has its turn
+        pc.ok("auto_answer", json!({"id": f1, "yes": false}));
+        let s = pc.status();
+        assert_eq!((&s["folders"][0]["auto"], &s["offer"]), (&json!(false), &json!({"id": f3, "name": "Three", "level": "family", "times": 5})));
+        assert_eq!(pc.call("auto_answer", json!({"id": f1, "yes": true})).unwrap_err(), "That offer is no longer open.");
+        assert_eq!(pc.status()["folders"][0]["auto"], false);
+        // yes: what is new there goes by itself from now on
+        pc.ok("auto_answer", json!({"id": f3, "yes": true}));
+        assert_eq!(offer(), Value::Null);
+        pc.drop_in("Three/by itself.jpg", b"by itself");
+        pc.folder(&f3, "it to go by itself", |f| f["auto"] == true && f["already"] == 7 && f["pending"] == 0 && f["sending"].is_null());
+        // five more yeses do not bring the first back; the second earns its own meanwhile
+        for _ in 0..3 {
+            round(&pc, n, &[one, two]);
+        }
+        assert_eq!((offer(), &yes(&f2)["n"]), (Value::Null, &json!(4)));
+        round(&pc, n, &[one, two]);
+        assert_eq!(offer(), json!({"id": f2, "name": "Two", "level": "family", "times": 5}));
+        // seen, and then something is held back: gone for good
+        pc.ok("offer_seen", json!({"id": f2}));
+        assert!(yes(&f2)["seen"].as_i64() > Some(0));
+        hold_one(&pc, n, "Two", &f2);
+        assert_eq!((offer(), &yes(&f2)["state"], &yes(&f2)["n"]), (Value::Null, &json!("closed"), &json!(0)));
+        round(&pc, n, &[one, two]);
+        assert_eq!((offer(), &yes(&f1)["state"], &yes(&f2)["state"], yes(&f1)["n"].as_u64() >= Some(11)), (Value::Null, &json!("closed"), &json!("closed"), true));
+    };
+    // never where things land that nobody chose, or where a phone feeds the folder
+    let never = || {
+        let h = Home::new();
+        let root = h.d.path().join("Ana");
+        for f in ["Pictures/iCloud Photos/Photos", "Documents", "Stuff/Desktop", "Videos", "Downloads"] {
+            fs::create_dir_all(root.join(f)).unwrap();
+        }
+        let places = Places { desktop: root.join("Stuff/Desktop"), ..Places::under(&root) };
+        let pc = Pc { root: root.clone(), e: Some(Engine::start(&root.join("app"), places, Tuning { earn: 1, earn_gap: 0, settle: 0, ..quick() }).unwrap()) };
+        pc.ok("join", json!({"link": h.invite("Ana", false)}));
+        let names = ["Downloads/Saved", "Stuff", "Pictures/iCloud Photos/Photos", "Plain"];
+        let ids = names.map(|n| begin(&pc, n));
+        assert_eq!(pc.status()["folders"][2]["kind"], "icloud");
+        let all: Vec<(&str, &String)> = names.iter().copied().zip(&ids).collect();
+        round(&pc, &mut 0, &all);
+        assert_eq!(pc.status()["offer"], json!({"id": ids[3], "name": "Plain", "level": "family", "times": 1}));
+        pc.ok("auto_answer", json!({"id": ids[3], "yes": false}));
+        assert_eq!(pc.status()["offer"], Value::Null);
+        for id in &ids[..3] {
+            let y = pc.setting(&format!("yes-{id}"));
+            assert_eq!((&y["n"], &y["state"]), (&json!(1), &json!("")), "{y}");
+            assert!(pc.call("auto_answer", json!({"id": id, "yes": true})).is_err());
+        }
+    };
+    // a morning's worth of yeses is one
+    let in_a_row = || {
+        let h = Home::new();
+        let pc = h.joined_with("Ben", Tuning { earn_gap: 3600, settle: 0, ..quick() });
+        let id = begin(&pc, "One");
+        let n = &mut 0;
+        for _ in 0..5 {
+            round(&pc, n, &[("One", &id)]);
+        }
+        assert_eq!((pc.setting(&format!("yes-{id}"))["n"].clone(), pc.status()["offer"].clone()), (json!(1), Value::Null));
+    };
+    std::thread::scope(|s| {
+        s.spawn(main);
+        s.spawn(never);
+        s.spawn(in_a_row);
+    });
+}
+
+#[test]
+fn the_phone_is_suggested_once() {
+    let h = Home::new();
+    let mut pc = h.joined("Maria");
+    let next = |pc: &Pc| pc.status()["phone_next"].clone();
+    assert_eq!(next(&pc), false, "not before anything of the computer's own is in hand");
+    pc.write("Pictures/a.jpg", b"a");
+    let id = pc.add("Pictures", "family");
+    assert_eq!(next(&pc), false, "not while the first report waits");
+    pc.ok("pause", json!({"until": "hour"}));
+    let r = pc.report(&id);
+    pc.ok("accept", json!({"id": id, "as_of": r["as_of"], "expect": r["add"]}));
+    let s = pc.status();
+    assert_eq!((s["sending"].is_object(), &s["phone_next"]), (true, &json!(true)), "right after the yes, while it is still on its way");
+    pc.ok("resume", json!({}));
+    pc.folder(&id, "it to be safe", |f| f["already"] == 1 && f["sending"].is_null());
+    pc.drop_in("Pictures/b.jpg", b"b");
+    pc.pending(&id, 1);
+    assert_eq!(next(&pc), false, "not while something waits for a yes");
+    pc.agree(&id);
+    assert_eq!(next(&pc), true);
+    pc.ok("phone_answer", json!({}));
+    assert_eq!(next(&pc), false);
+    pc.off();
+    pc.on();
+    assert_eq!(next(&pc), false, "once, also after a restart");
+    // whoever has their iPhone photos here already is not told how to get them here
+    let ana = h.joined("Ana");
+    ana.write("Documents/a.pdf", b"a");
+    let d = ana.add("Documents", "personal");
+    ana.agree(&d);
+    assert_eq!(next(&ana), true);
+    ana.write("Pictures/iCloud Photos/Photos/IMG_1.jpg", b"from the phone");
+    let i = ana.add("Pictures/iCloud Photos/Photos", "family");
+    ana.agree(&i);
+    assert_eq!((ana.status()["folders"][1]["kind"].clone(), next(&ana)), (json!("icloud"), json!(false)));
+    ana.ok("stop", json!({"id": i}));
+    assert_eq!(next(&ana), false, "nor after they stopped it");
+}
+
+#[test]
+fn iphone_photos_that_arrive_later_are_offered() {
+    let h = Home::new();
+    let waiting = |who: &str| {
+        let mut pc = h.pc(who);
+        pc.on_with(Tuning { busy: 1, ..quick() });
+        pc.ok("join", json!({"link": h.invite(who, false)}));
+        pc.ok("started", json!({}));
+        pc.ok("icloud_wanted", json!({"on": true}));
+        pc
+    };
+    let pc = waiting("Maria");
+    // she changed her mind on "Your iPhone photos are here"
+    let ana = waiting("Ana");
+    ana.ok("icloud_wanted", json!({"on": false}));
+    // Apple's folder is there first, and empty for a while
+    for p in [&pc, &ana] {
+        fs::create_dir_all(p.root.join("Pictures/iCloud Photos/Photos")).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(pc.status()["found"], 0);
+    for p in [&pc, &ana] {
+        p.write("Pictures/iCloud Photos/Photos/IMG_0001.jpg", &photo(1));
+    }
+    pc.wait("them to be offered", |s| s["found"] == 1);
+    let f = pc.ok("findings", json!({}));
+    assert_eq!((&f[0]["kind"], &f[0]["name"], &f[0]["count"]), (&json!("icloud"), &json!("iPhone photos (iCloud)"), &json!(1)));
+    assert_eq!(pc.e.as_ref().unwrap().take_notice_about().unwrap(), ("found".to_string(), "Your iPhone photos have arrived on this computer. Open to choose who should see them.".to_string()));
+    assert_eq!(pc.setting("icloud_wanted"), Value::Null, "said once");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!((ana.status()["found"].clone(), ana.e.as_ref().unwrap().take_notice()), (json!(0), None));
+}
+
+#[test]
+fn the_contact_line_reaches_the_app_and_stays_when_offline() {
+    let mut h = Home::new();
+    let mut pc = h.joined("Maria");
+    assert_eq!(pc.status()["contact"], "", "nothing where the organiser gave none");
+    h.contact("Call  Mike on 01632 960123");
+    pc.wait("the line", |s| s["contact"] == "Call Mike on 01632 960123.");
+    // a computer that joins has it from the first moment, also one that waits to be confirmed
+    let ana = h.joined("Ana");
+    assert_eq!(ana.status()["contact"], "Call Mike on 01632 960123.");
+    pc.write("Pictures/a.jpg", b"a");
+    let id = pc.add("Pictures", "family");
+    pc.agree(&id);
+    let second = h.pc("second");
+    second.ok("join", json!({"link": h.invite("Maria", true)}));
+    let s = second.status();
+    assert_eq!((&s["state"], &s["contact"]), (&json!("waiting"), &json!("Call Mike on 01632 960123.")));
+    h.contact("Ring Mike: 01632 960123.");
+    second.wait("the new line while it waits", |s| s["state"] == "waiting" && s["contact"] == "Ring Mike: 01632 960123.");
+    // out of reach is when it is needed
+    h.down();
+    let s = pc.wait("to notice", |s| s["held_up"] == "offline");
+    assert_eq!(s["contact"], "Ring Mike: 01632 960123.");
+    pc.off();
+    pc.on();
+    assert_eq!(pc.status()["contact"], "Ring Mike: 01632 960123.");
+}
+
+#[test]
+fn the_desktop_icon_is_mentioned_only_where_it_is() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    assert_eq!(pc.status()["desktop_icon"], false);
+    fs::write(pc.root.join("Desktop/Family archive.lnk"), b"a shortcut").unwrap();
+    // the disk is asked every ten seconds at most
+    pc.e.as_ref().unwrap().inner.look_again();
+    assert_eq!(pc.status()["desktop_icon"], true);
+    fs::remove_file(pc.root.join("Desktop/Family archive.lnk")).unwrap();
+    assert_eq!(pc.status()["desktop_icon"], true, "not asked again so soon");
+    pc.e.as_ref().unwrap().inner.look_again();
+    assert_eq!(pc.status()["desktop_icon"], false);
+}
+
+#[test]
+fn what_stands_in_the_way_is_said() {
+    let mut h = Home::new();
+    let pc = h.joined("Maria");
+    pc.wait("nothing in the way", |s| s["state"] == "ok" && s["held_up"].is_null());
+    pc.ok("pause", json!({"until": "hour"}));
+    assert_eq!(pc.status()["held_up"], "paused");
+    pc.ok("resume", json!({}));
+    assert_eq!(pc.status()["held_up"], Value::Null);
+    h.down();
+    pc.wait("to notice", |s| s["held_up"] == "offline");
+    pc.ok("pause", json!({"until": "hour"}));
+    assert_eq!(pc.status()["held_up"], "paused", "the pause is the nearer reason");
+    pc.ok("resume", json!({}));
+    h.up();
+    pc.wait("to be back", |s| s["held_up"].is_null());
+    admin::disconnect(&h.data, "Maria", &reliquary_client::platform::computer_name()).unwrap();
+    pc.wait("to hear of it", |s| s["held_up"] == "disconnected");
+    // a new computer of someone who has things already waits for the organiser
+    let ana = h.joined("Ana");
+    ana.write("Pictures/a.jpg", b"a");
+    let id = ana.add("Pictures", "family");
+    ana.agree(&id);
+    let second = h.pc("second");
+    second.ok("join", json!({"link": h.invite("Ana", true)}));
+    assert_eq!(second.status()["held_up"], "unconfirmed");
 }

@@ -19,11 +19,36 @@ pub fn dir_mark(dir: &str) -> String {
     hash_bytes(format!("held:{dir}").as_bytes())
 }
 
+/// What a yes came to: how many items were queued, how many of them were not
+/// in the archive before, and whether it was the first yes to this folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Agreed {
+    pub n: u64,
+    pub added: u64,
+    pub first: bool,
+}
+
+/// What the person was shown is no longer what is there. Nothing was queued.
+#[derive(Debug)]
+pub struct Stale;
+impl std::fmt::Display for Stale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Something changed while you were looking. Here it is again.")
+    }
+}
+impl std::error::Error for Stale {}
+
 /// The person said yes to what they were shown at `as_of`. Anything that
-/// turned up after that waits for the next report.
-pub fn accept(c: &mut Connection, id: &str, as_of: i64, automatic: bool) -> Result<u64> {
+/// turned up after that waits for the next report. With `expect`, the yes
+/// counts only if exactly that many new items are there to go; with `only`,
+/// it is for those files and no others. Otherwise nothing is queued at all.
+pub fn accept(c: &mut Connection, id: &str, as_of: i64, automatic: bool, expect: Option<u64>, only: Option<&[i64]>) -> Result<Agreed> {
     let f = index::folder(c, id)?;
     let t = now();
+    let first = f.phase < phase::WATCHING;
+    if only.is_some() && first {
+        anyhow::bail!("This folder has not been added yet. Open its report first.");
+    }
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let count = |w: &str| -> rusqlite::Result<(i64, i64)> {
         tx.query_row(&format!("SELECT COUNT(*),COALESCE(SUM(size),0) FROM files WHERE folder=?1 AND gone IS NULL AND {w}"), [id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -31,13 +56,44 @@ pub fn accept(c: &mut Connection, id: &str, as_of: i64, automatic: bool) -> Resu
     let (already, _) = count("state IN (6,8) AND held=0")?;
     let (skipped, _) = count("state=0")?;
     let (held, _) = count("held>0")?;
-    let (added, bytes): (i64, i64) = tx.query_row(
-        "SELECT COUNT(*),COALESCE(SUM(size),0) FROM files WHERE folder=?1 AND state=5 AND held=0 AND since<=?2", params![id, as_of], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let n = tx.execute(
-        "UPDATE files SET state=7,agreed=?3,auto=?4 WHERE folder=?1 AND state IN (5,6) AND held=0 AND since<=?2",
-        params![id, as_of, t, automatic],
-    )?;
-    let first = f.phase == phase::REPORT;
+    let (n, added, bytes) = match only {
+        None => {
+            let (added, bytes): (i64, i64) = tx.query_row(
+                "SELECT COUNT(*),COALESCE(SUM(size),0) FROM files WHERE folder=?1 AND state=5 AND held=0 AND since<=?2", params![id, as_of], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if expect.is_some_and(|x| x != added as u64) {
+                return Err(Stale.into());
+            }
+            let n = tx.execute(
+                "UPDATE files SET state=7,agreed=?3,auto=?4 WHERE folder=?1 AND state IN (5,6) AND held=0 AND since<=?2",
+                params![id, as_of, t, automatic],
+            )?;
+            (n as i64, added, bytes)
+        }
+        Some(ids) => {
+            let ids: HashSet<i64> = ids.iter().copied().collect();
+            let (mut rows, mut added, mut bytes) = (vec![], 0i64, 0i64);
+            {
+                let mut q = tx.prepare_cached("SELECT state,size FROM files WHERE id=?1 AND folder=?2 AND gone IS NULL AND held=0 AND since<=?3 AND state IN (5,6)")?;
+                for i in &ids {
+                    if let Some((state, size)) = q.query_row(params![i, id, as_of], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional()? {
+                        rows.push(*i);
+                        if state == 5 {
+                            added += 1;
+                            bytes += size;
+                        }
+                    }
+                }
+            }
+            if rows.len() < ids.len() || expect.is_some_and(|x| x != added as u64) {
+                return Err(Stale.into());
+            }
+            let mut up = tx.prepare_cached("UPDATE files SET state=7,agreed=?2,auto=?3 WHERE id=?1")?;
+            for i in &rows {
+                up.execute(params![i, t, automatic])?;
+            }
+            (rows.len() as i64, added, bytes)
+        }
+    };
     if n > 0 || first {
         let a = Accepted {
             folder: id.into(), already: already as u64, added: added as u64, added_bytes: bytes as u64, held_back: held as u64, skipped: skipped as u64, automatic,
@@ -45,15 +101,19 @@ pub fn accept(c: &mut Connection, id: &str, as_of: i64, automatic: bool) -> Resu
         tx.execute("INSERT INTO outbox(kind,body) VALUES('report',?1)", [serde_json::to_string(&a)?])?;
         let key = format!("batch-{id}");
         let mut b: Value = index::get(&tx, &key)?.unwrap_or(json!({"n": 0, "new": 0, "auto": true}));
-        b["n"] = json!(b["n"].as_i64().unwrap_or(0) + n as i64);
+        b["n"] = json!(b["n"].as_i64().unwrap_or(0) + n);
         b["new"] = json!(b["new"].as_i64().unwrap_or(0) + added);
         b["auto"] = json!(b["auto"].as_bool().unwrap_or(true) && automatic);
+        if b["since"].is_null() {
+            b["since"] = json!(t);
+        }
         index::put(&tx, &key, &b)?;
         tx.execute("UPDATE folders SET phase=2 WHERE id=?1", [id])?;
         tx.execute("DELETE FROM notices WHERE kind=?1 AND shown IS NULL", [format!("waiting-{id}")])?;
+        index::unset(&tx, &format!("ready-{id}"))?;
     }
     tx.commit()?;
-    Ok(n as u64)
+    Ok(Agreed { n: n as u64, added: added as u64, first })
 }
 
 /// "Stop, that was a mistake." What has not gone yet waits for a new yes. A
@@ -444,16 +504,49 @@ fn finished(e: &Inner, c: &mut Connection, id: &str) -> Result<()> {
     let key = format!("batch-{id}");
     if let Some(b) = index::get::<Value>(c, &key)? {
         index::unset(c, &key)?;
-        let n = b["n"].as_i64().unwrap_or(0) as u64;
-        if n > 0 && b["auto"] == json!(false) {
-            let f = index::folder(c, id)?;
-            index::notice(c, &format!("finished-{id}"), &format!("{} from {} {} safe in the family archive.", items(n), f.name, if n == 1 { "is" } else { "are" }))?;
-            index::put(c, "last_done", &json!({"folder": id, "n": n, "at": now()}))?;
+        if b["auto"] == json!(false) {
+            made_safe(c, id, &b)?;
         }
     }
     e.checkin_soon();
     e.changed();
     Ok(())
+}
+
+/// A batch the person agreed to by hand is through: say so, and keep what
+/// the window needs to show it, counted from what the server confirmed.
+fn made_safe(c: &Connection, id: &str, b: &Value) -> Result<()> {
+    const SAFE: &str = "FROM files WHERE folder=?1 AND state=8 AND agreed>=?2 AND auto=0";
+    let t = now();
+    let count = |since: i64| c.query_row(&format!("SELECT COUNT(*) {SAFE}"), params![id, since], |r| r.get::<_, i64>(0));
+    let mut since = match b["since"].as_i64() {
+        Some(s) => s,
+        // begun by an earlier version: the latest yes is the nearest thing
+        None => c.query_row("SELECT COALESCE(MAX(agreed),0) FROM files WHERE folder=?1 AND state=8 AND auto=0", [id], |r| r.get(0))?,
+    };
+    let mut n = count(since)?;
+    if n == 0 {
+        return Ok(());
+    }
+    let f = index::folder(c, id)?;
+    index::notice(c, &format!("finished-{id}"), &format!("{} from {} {} safe in the family archive.", items(n as u64), f.name, if n == 1 { "is" } else { "are" }))?;
+    let mut done: Vec<Value> = index::get(c, "done")?.unwrap_or_default();
+    done.retain(|d| t - d["at"].as_i64().unwrap_or(0) < crate::engine::DONE_DAYS * 86400);
+    let mut short = (b["n"].as_i64().unwrap_or(0) - n).max(0);
+    if let Some(i) = done.iter().position(|d| d["folder"] == json!(id)) {
+        let was = done.remove(i);
+        since = since.min(was["since"].as_i64().unwrap_or(since));
+        short += was["short"].as_i64().unwrap_or(0);
+        n = count(since)?;
+    }
+    let rows: Vec<(i64, String)> = c
+        .prepare(&format!("SELECT id,name {SAFE} AND gone IS NULL ORDER BY agreed DESC, id LIMIT 200"))?
+        .query_map(params![id, since], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let ids: Vec<i64> = rows.iter().filter(|r| crate::thumbs::can_show(&r.1)).take(6).map(|r| r.0).collect();
+    let names: Vec<&String> = rows.iter().take(3).map(|r| &r.1).collect();
+    done.insert(0, json!({"folder": id, "since": since, "n": n, "short": short, "at": t, "ids": ids, "more_names": n - names.len() as i64, "names": names}));
+    index::put(c, "done", &done)
 }
 
 /// What went by itself in the last seven days, per folder.

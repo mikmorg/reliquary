@@ -16,6 +16,7 @@ pub mod send;
 pub mod takeout;
 pub mod thumbs;
 pub mod views;
+pub mod waiting;
 
 static LOG: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 

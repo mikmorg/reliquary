@@ -153,7 +153,7 @@ pub fn all_folders(c: &Connection) -> Result<Vec<Folder>> {
 pub fn folder(c: &Connection, id: &str) -> Result<Folder> {
     c.query_row(&format!("SELECT {FCOLS} FROM folders WHERE id=?1"), [id], folder_row)
         .optional()?
-        .ok_or_else(|| anyhow::anyhow!("That folder is no longer watched."))
+        .ok_or_else(|| anyhow::anyhow!("That folder is no longer looked after."))
 }
 
 /// Does `dir` lie in one of the held-back folders?
@@ -166,6 +166,7 @@ pub fn held_dirs(c: &Connection, folder: &str) -> Result<Vec<String>> {
 
 /// Work out `held` afresh for a folder: 1 for a single item, 2 for a whole folder.
 pub fn refresh_held(c: &Connection, folder: &str) -> Result<()> {
+    let was: Vec<i64> = c.prepare_cached("SELECT id FROM files WHERE folder=?1 AND state=5 AND held>0")?.query_map([folder], |r| r.get(0))?.collect::<Result<_, _>>()?;
     c.execute(
         "UPDATE files SET held = hash IS NOT NULL AND EXISTS(SELECT 1 FROM held_hashes h WHERE h.hash=files.hash) WHERE folder=?1 AND state<>8",
         [folder],
@@ -178,6 +179,11 @@ pub fn refresh_held(c: &Connection, folder: &str) -> Result<()> {
     }
     // something on its way that is held back now does not go
     c.execute("UPDATE files SET state=5 WHERE folder=?1 AND state=7 AND held>0", [folder])?;
+    // put back: it has waited since now, not since it was first seen
+    let mut back = c.prepare_cached("UPDATE files SET since=?2 WHERE id=?1 AND state=5 AND held=0")?;
+    for id in was {
+        back.execute(params![id, crate::now()])?;
+    }
     Ok(())
 }
 

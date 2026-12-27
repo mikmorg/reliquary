@@ -132,6 +132,8 @@ impl Hub {
                 }
                 Ok(Value::Null)
             }
+            // the search is the first person's, and so is what it is asked to wait for
+            "icloud_wanted" => self.all()[0].call(what, a),
             "find" | "add_folder" | "usual_places" | "relocate" | "copy_phone" | "phone" | "new_computer" | "put_all_back" | "stop" => {
                 self.introduce();
                 let r = self.of(&a).call(what, a);
@@ -213,8 +215,19 @@ impl Hub {
         let v = self.all();
         v.get(kind[..n].parse().unwrap_or(0))?.thumb(&kind[n..], id, side)
     }
-    pub fn take_notice(&self) -> Option<Notice> {
-        self.all().iter().enumerate().find_map(|(who, e)| e.take_notice_about().map(|(about, text)| Notice { who, about, text }))
+    /// Something to tell whoever is at this computer, if now is a good moment.
+    /// `front` when the window is open in front of them. The one notice a day
+    /// is the computer's, not each person's; and with two people here, a
+    /// notice says whose things it is about, unless it is about the computer.
+    pub fn take_notice(&self, front: bool) -> Option<Notice> {
+        let v = self.all();
+        let last: Vec<i64> = if v.len() > 1 { v.iter().map(|e| e.last_noticed()).collect() } else { vec![0] };
+        v.iter().enumerate().find_map(|(who, e)| {
+            let elsewhere = last.iter().enumerate().filter(|(i, _)| *i != who).map(|x| *x.1).max().unwrap_or(0);
+            let (about, text) = e.take_notice_when(front, elsewhere)?;
+            let whose = e.person().filter(|_| v.len() > 1 && !matches!(about.as_str(), "found" | "google"));
+            Some(Notice { who, about, text: whose.map(|p| format!("{p}: {text}")).unwrap_or(text) })
+        })
     }
     pub fn note_update_failing(&self, failing: bool) {
         for e in self.all() {

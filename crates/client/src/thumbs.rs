@@ -40,6 +40,12 @@ pub fn make(src: &Path, side: u32) -> Result<Vec<u8>> {
     encode(img.to_rgb8())
 }
 
+/// Is there a picture to be had of a file of this name, without trying?
+pub fn can_show(name: &str) -> bool {
+    let k = Kind::of(name);
+    k == Kind::Picture || reliquary_common::kinds::ext(name) == "pdf" || (cfg!(windows) && k == Kind::Video)
+}
+
 fn encode(i: image::RgbImage) -> Result<Vec<u8>> {
     let mut out = Cursor::new(vec![]);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&i)?;

@@ -361,8 +361,9 @@ pub fn ask(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
             }
         };
         let by: HashMap<_, _> = held.into_iter().map(|h| (h.hash, h.by)).collect();
-        let t = now();
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // not before its turn has come: a report made meanwhile is older than this
+        let t = now();
         {
             let mut up = tx.prepare("UPDATE files SET state=?3,by=?4,since=?5 WHERE folder=?1 AND hash=?2 AND state=4")?;
             for h in &hashes {
@@ -371,6 +372,7 @@ pub fn ask(e: &Inner, c: &mut Connection, f: &Folder) -> Result<()> {
             }
         }
         tx.commit()?;
+        e.changed();
     }
 }
 
@@ -384,20 +386,23 @@ pub fn finish(e: &Inner, c: &mut Connection, id: &str) -> Result<()> {
         return Ok(());
     }
     if f.phase == phase::LOOKING {
-        c.execute("UPDATE folders SET phase=1 WHERE id=?1", [id])?;
         if f.auto {
-            crate::send::accept(c, id, i64::MAX, true)?;
+            // from looking to looked after in one step, so that it is never asked about
+            crate::send::accept(c, id, i64::MAX, true, None, None)?;
+        } else {
+            c.execute("UPDATE folders SET phase=1 WHERE id=?1", [id])?;
+            index::put(c, &format!("ready-{id}"), &now())?;
+            crate::waiting::note(c, id)?;
         }
     } else if f.phase == phase::WATCHING {
         if f.auto {
-            crate::send::accept(c, id, i64::MAX, true)?;
+            crate::send::accept(c, id, i64::MAX, true, None, None)?;
         } else {
             // renamed or moved, or put back: nothing new leaves, only where it is now
             c.execute("UPDATE files SET state=7 WHERE folder=?1 AND state=6 AND held=0 AND by='you'", [id])?;
             let n: i64 = c.query_row("SELECT COUNT(*) FROM files WHERE folder=?1 AND state=5 AND held=0 AND since>?2", params![id, f.scanned - 120], |r| r.get(0))?;
             if n > 0 {
-                let all: i64 = c.query_row("SELECT COUNT(*) FROM files WHERE folder=?1 AND state=5 AND held=0", [id], |r| r.get(0))?;
-                index::notice(c, &format!("waiting-{id}"), &format!("{} in {} {} waiting for your OK.", new_items(all as u64), f.name, if all == 1 { "is" } else { "are" }))?;
+                crate::waiting::note(c, id)?;
             }
         }
         vanished(c, &f)?;
