@@ -719,6 +719,7 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
         failing: sum(|x| x.unreadable),
         held_back: sum(|x| x.held),
         update_failing_secs: failing.map(|t| (now() - t).max(0) as u64),
+        ..Default::default()
     };
     let next = if waiting { e.tune.checkin.min(30) } else { e.tune.checkin };
     let a = match net.checkin(&s) {

@@ -92,6 +92,20 @@ pub fn items(n: u64) -> String {
     if n == 1 { "1 item".into() } else { format!("{} items", commas(n)) }
 }
 
+/// How long something has been waiting, in the words people use: "a week",
+/// "two weeks", "three weeks", "a month", "3 months". Meant for seven days
+/// and more.
+pub fn how_long(secs: u64) -> String {
+    let days = secs / 86400;
+    match days {
+        0..=13 => "a week".into(),
+        14..=20 => "two weeks".into(),
+        21..=27 => "three weeks".into(),
+        28..=59 => "a month".into(),
+        _ => format!("{} months", days / 30),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +138,24 @@ mod tests {
         assert_eq!(human_size(999), "999 bytes");
         assert_eq!(human_size(3_400_000_000), "3.4 GB");
         assert_eq!(items(1), "1 item");
+    }
+
+    #[test]
+    fn a_wait_in_words() {
+        for (days, words) in [
+            (7, "a week"),
+            (13, "a week"),
+            (14, "two weeks"),
+            (20, "two weeks"),
+            (21, "three weeks"),
+            (27, "three weeks"),
+            (28, "a month"),
+            (59, "a month"),
+            (60, "2 months"),
+            (95, "3 months"),
+        ] {
+            assert_eq!(how_long(days * 86400), words, "{days} days");
+            assert_eq!(how_long(days * 86400 + 86399), words, "{days} days and most of another");
+        }
     }
 }

@@ -17,10 +17,18 @@ struct T {
 }
 
 fn start() -> T {
+    start_with("")
+}
+
+/// A server whose organiser wrote this line under "contact" in the settings.
+fn start_with(contact: &str) -> T {
     let d = tempfile::tempdir().unwrap();
     let data = d.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     admin::init(&data, "https://archive.example.org", "Mike").unwrap();
+    if !contact.is_empty() {
+        set_contact(&data, contact);
+    }
     let mut cfg = Config::load(&data).unwrap();
     cfg.keep_free_gb = 0;
     let app = App::open(data.clone(), cfg).unwrap();
@@ -30,6 +38,14 @@ fn start() -> T {
     let a = app.clone();
     rt.spawn(async move { axum::serve(l, reliquary_server::api::router(a)).await.unwrap() });
     T { _d: d, data, url, app, http: Client::new(), _rt: rt }
+}
+
+fn set_contact(data: &std::path::Path, contact: &str) {
+    let p = Config::path(data);
+    let text = std::fs::read_to_string(&p).unwrap();
+    let at = text.find("\ncontact = ").expect("init writes the contact line") + 1;
+    let end = at + text[at..].find('\n').unwrap();
+    std::fs::write(&p, format!("{}contact = {}{}", &text[..at], serde_json::to_string(contact).unwrap(), &text[end..])).unwrap();
 }
 
 struct Pc<'a> {
@@ -107,6 +123,10 @@ impl Pc<'_> {
     }
     fn fetch(&self, h: &str) -> Response {
         self.req("GET", &format!("/api/v1/content/{h}")).send().unwrap()
+    }
+    fn says(&self, waiting: u64, waiting_secs: i64) -> CheckedIn {
+        let v = json!({"version": "0.2.0", "safe": 5, "waiting": waiting, "failing": 0, "held_back": 0, "update_failing_secs": null, "waiting_secs": waiting_secs});
+        self.post("/api/v1/checkin", v).json().unwrap()
     }
     fn checkin(&self) -> Response {
         self.post("/api/v1/checkin", json!({"version": "0.1.0", "safe": 5, "waiting": 2, "failing": 0, "held_back": 1, "update_failing_secs": null}))
@@ -371,4 +391,206 @@ fn four_words_typed_passed_on_and_guessed_at() {
     assert!(busy > 5, "{busy}");
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert_eq!(get(&format!("/api/v1/invite/{c}")).status(), 200, "and the right one works again at once");
+}
+
+const WINDOWS: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+const FIREFOX: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0";
+
+#[test]
+fn the_invitation_page_fits_the_browser() {
+    let t = start();
+    let c = code(&admin::invite(&t.data, "Maria", false).unwrap());
+    let ask = |query: &str, agent: Option<&str>| {
+        let r = t.http.get(format!("{}/join/{c}{query}", t.url));
+        let r = match agent {
+            Some(a) => r.header("User-Agent", a),
+            None => r,
+        };
+        let r = r.send().unwrap();
+        assert_eq!(r.status(), 200, "{agent:?}");
+        // one browser's steps must never be kept and handed to another
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        assert_eq!(r.headers()["vary"], "User-Agent");
+        r.text().unwrap()
+    };
+    let page = |agent: &str| ask("", Some(agent));
+    let edge = page(&format!("{WINDOWS} Edg/142.0.0.0"));
+    let chrome = page(WINDOWS);
+    let firefox = page(FIREFOX);
+    let opera = page(&format!("{WINDOWS} OPR/125.0.0.0"));
+    let none = ask("", None);
+    assert!(edge.contains("<ol data-b=edge>") && edge.contains("Do you want to keep it anyway?") && edge.contains("Open file"), "{edge}");
+    assert!(chrome.contains("<ol data-b=chrome>") && chrome.contains("Suspicious download blocked") && !chrome.contains("Edge may say"), "{chrome}");
+    assert!(firefox.contains("<ol data-b=firefox>") && firefox.contains("This file is not commonly downloaded"), "{firefox}");
+    for p in [&opera, &none] {
+        assert!(p.contains("<ol data-b=other>") && !p.contains("class='pic dl'") && p.contains("Choose to keep the file."), "{p}");
+    }
+    let picked = ask("?b=edge", Some(FIREFOX));
+    assert!(picked.contains("<ol data-b=edge>") && picked.contains("Edge may say"), "what the person picked wins: {picked}");
+    assert!(ask("?b=netscape", Some(FIREFOX)).contains("<ol data-b=firefox>"));
+    // "Microsoft" has "cros" in it, and is no Chromebook
+    let outlook = page(&format!("{WINDOWS} Microsoft Outlook 16.0"));
+    assert!(outlook.contains("<ol data-b=chrome>"), "{outlook}");
+    for p in [&edge, &chrome, &firefox, &opera, &none, &picked, &outlook] {
+        assert!(p.contains("Windows protected your PC") && p.contains(&format!("/get/{c}/windows")), "{p}");
+        assert!(p.contains("Windows may show a blue box") && p.contains("Do this only for this file."), "{p}");
+        // nothing is quoted that Windows may word differently
+        assert!(!p.contains("prevented an unrecognised app"), "{p}");
+        // four steps, every picture can be read out, and the other browsers are one click away
+        assert_eq!(p.matches("<li>").count(), 4, "{p}");
+        assert_eq!(p.matches("class='pic").count(), p.matches("role=img aria-label='").count(), "{p}");
+        for b in ["edge", "chrome", "firefox", "other"] {
+            assert!(p.contains(&format!("href='?b={b}'")), "{p}");
+        }
+        // no contact line was set: nothing about being stuck, and the organiser by name
+        assert!(!p.contains("Stuck?") && p.contains("Tell Mike."), "{p}");
+    }
+    // the app runs on neither of these
+    for agent in [
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    ] {
+        let p = page(agent);
+        assert!(p.contains("This part is done on a Windows or Linux computer, not on this device.") && !p.contains("/get/"), "{p}");
+        assert!(p.contains(&c.replace('-', " ")), "{p}");
+    }
+    // Linux and a phone as before
+    let linux = page("Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0");
+    assert!(linux.contains("Get the app for Linux") && linux.contains("Executable as program") && linux.contains(&format!("/get/{c}/linux")), "{linux}");
+    assert!(!linux.contains("data-b=") && !linux.contains("?b=") && !linux.contains("Windows protected your PC"), "{linux}");
+    let phone = page("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
+    assert!(phone.contains("not on a phone") && !phone.contains("/get/") && !phone.contains("not on this device"), "{phone}");
+    let android = page("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36");
+    assert!(android.contains("not on a phone") && !android.contains("/get/"), "{android}");
+}
+
+#[test]
+fn the_contact_line_is_only_for_the_invited() {
+    let t = start_with("Call  Mike <at home>\ton 01632 960123");
+    let line = "Call Mike &lt;at home&gt; on 01632 960123.";
+    let said = admin::invite(&t.data, "Maria", false).unwrap();
+    assert!(!said.contains("Tip:"), "{said}");
+    let c = code(&said);
+    let get = |p: &str, agent: Option<&str>| {
+        let r = t.http.get(format!("{}{p}", t.url));
+        match agent {
+            Some(a) => r.header("User-Agent", a),
+            None => r,
+        }
+        .send()
+        .unwrap()
+    };
+    // on a computer: once where Windows may refuse the program, once under the steps
+    let page = get(&format!("/join/{c}"), Some(WINDOWS)).text().unwrap();
+    let stuck = format!("<b>Stuck?</b> {line}");
+    assert!(page.find(&stuck).unwrap() < page.find("The app starts by itself").unwrap(), "{page}");
+    assert!(page.find("</ol>").unwrap() < page.find(&stuck).unwrap(), "{page}");
+    assert_eq!(page.matches(line).count(), 2, "{page}");
+    assert_eq!(page.matches("Stuck?").count(), 1, "{page}");
+    assert!(page.contains(&format!("do not allow programs like this one yet. {line}")) && !page.contains("Tell Mike."), "{page}");
+    assert!(!page.contains("<at home>"), "{page}");
+    let linux = get(&format!("/join/{c}"), Some("Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0")).text().unwrap();
+    assert!(linux.contains(&format!("</ol><p>{stuck}</p><p>The app starts by itself")), "{linux}");
+    let phone = get(&format!("/join/{c}"), Some("iPhone")).text().unwrap();
+    assert!(phone.contains(&format!("</ol><p>{stuck}</p>")) && phone.matches("960123").count() == 1, "{phone}");
+    // the app is not on the server yet
+    let r = get(&format!("/get/{c}/windows"), None);
+    assert_eq!(r.status(), 404);
+    let not_ready = r.text().unwrap();
+    assert!(not_ready.contains("Not ready yet") && not_ready.ends_with(&format!("<p>{stuck}</p></main></html>")), "{not_ready}");
+    // the app is told, as the organiser wrote it
+    let j: Joined = t.join_raw(&c, "Laptop").json().unwrap();
+    assert_eq!(j.contact, "Call Mike <at home> on 01632 960123.");
+    let pc = Pc { t: &t, token: j.token };
+    let i: CheckedIn = pc.checkin().json().unwrap();
+    assert_eq!(i.contact, "Call Mike <at home> on 01632 960123.");
+    // used up: still someone who was invited, so they are told whom to call
+    let r = get(&format!("/join/{c}"), Some(WINDOWS));
+    assert_eq!(r.status(), 410);
+    let used = r.text().unwrap();
+    assert!(used.contains(&format!("Ask Mike for a new one. {line}</p>")) && !used.contains("Stuck?"), "{used}");
+    // everybody else learns nothing about how to reach the family
+    let never = if c == "river-apple-seven-moon" { "table-house-green-river" } else { "river-apple-seven-moon" };
+    let r = get(&format!("/join/{never}"), Some(WINDOWS));
+    assert_eq!(r.status(), 410);
+    let stranger = r.text().unwrap();
+    assert!(stranger.contains("Ask Mike for a new one.</p>") && !stranger.contains("960123"), "{stranger}");
+    for p in ["/", "/join?words=one+two", "/join?words=river+apple+seven+moon", "/health", &format!("/get/{c}/windows"), &format!("/api/v1/invite/{c}")] {
+        let text = get(p, Some(WINDOWS)).text().unwrap();
+        assert!(!text.contains("960123") && !text.contains("Stuck?"), "{p}: {text}");
+    }
+    // a line without a full stop gets one; none at all is said to the organiser
+    set_contact(&t.data, "Call Mike");
+    assert_eq!(Config::load(&t.data).unwrap().contact, "Call Mike.");
+    set_contact(&t.data, "");
+    assert_eq!(Config::load(&t.data).unwrap().contact, "");
+    let said = admin::invite(&t.data, "Dad", false).unwrap();
+    assert!(said.contains("Tip: set \"contact\" in") && said.contains("reliquary.toml"), "{said}");
+    // and without one, nothing about being stuck appears anywhere
+    let plain = start();
+    let text = std::fs::read_to_string(Config::path(&plain.data)).unwrap();
+    assert!(text.contains("# For example") || text.contains("For example: \"Call Mike on 01632 960123\"\ncontact = \"\"\n"), "{text}");
+    let c = code(&admin::invite(&plain.data, "Maria", false).unwrap());
+    for agent in [WINDOWS, "iPhone"] {
+        let p = plain.http.get(format!("{}/join/{c}", plain.url)).header("User-Agent", agent).send().unwrap().text().unwrap();
+        assert!(!p.contains("Stuck?"), "{p}");
+    }
+    let j: Joined = plain.join_raw(&c, "Laptop").json().unwrap();
+    assert_eq!(j.contact, "");
+    let used = plain.http.get(format!("{}/join/{c}", plain.url)).send().unwrap().text().unwrap();
+    assert!(used.contains("Ask Mike for a new one.</p>"), "{used}");
+}
+
+#[test]
+fn the_daily_email_names_who_is_stuck() {
+    const DAY: i64 = 86400;
+    let t = start();
+    let c = db::open(&t.data).unwrap();
+    let now = reliquary_server::now();
+    // Maria has added things before; now 40 wait, the oldest for 15 days
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    maria.folder("m", "family");
+    maria.send("m", "a.jpg", b"a");
+    maria.says(40, 15 * DAY);
+    // Dad too, but one item, and his computer has been off since
+    let (dad, _) = t.join("Dad", "Desktop", false);
+    dad.folder("d", "family");
+    dad.send("d", "b.jpg", b"b");
+    dad.says(1, 10 * DAY);
+    c.execute("UPDATE computers SET last_seen=?1 WHERE name='Desktop'", [now - 5 * DAY]).unwrap();
+    // Eve agreed to everything only days ago
+    let (eve, _) = t.join("Eve", "Eve-PC", false);
+    eve.folder("e", "family");
+    eve.send("e", "c.jpg", b"c");
+    eve.says(7, 9 * DAY);
+    // Ana joined six days ago and never said yes to anything; Ben is new
+    let (ana, _) = t.join("Ana", "Ana-PC", false);
+    ana.says(240, 6 * DAY);
+    c.execute("UPDATE computers SET created=?1 WHERE name='Ana-PC'", [now - 6 * DAY]).unwrap();
+    let (_ben, _) = t.join("Ben", "Ben-PC", false);
+    c.execute("UPDATE computers SET created=?1 WHERE name='Ben-PC'", [now - 2 * DAY]).unwrap();
+
+    jobs::daily(&t.app).unwrap();
+    let news = || -> Vec<String> { c.prepare("SELECT text FROM news ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+    let all = news();
+    let has = |text: &str| assert_eq!(all.iter().filter(|n| n.as_str() == text).count(), 1, "{text}\n{all:#?}");
+    has("Maria has 40 items waiting for their OK on the computer \"Laptop\", the oldest for two weeks. They are not in the archive until Maria says yes in the app. A call from you may help.");
+    has("Dad has 1 item waiting for their OK on the computer \"Desktop\", for two weeks. It is not in the archive until Dad says yes in the app. The computer was last in touch 5 days ago. A call from you may help.");
+    has("Ana joined 6 days ago and has added nothing yet. 240 items are waiting for their OK on the computer \"Ana-PC\". A call from you may help.");
+    assert!(!all.iter().any(|n| n.contains("Ben") || n.contains("Eve")), "{all:#?}");
+    assert_eq!(all.len(), 3, "{all:#?}");
+    // it is in the one email of the day
+    let mail: String = std::fs::read_dir(t.data.join("unsent")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+    assert!(mail.contains("Ana joined 6 days ago and has added nothing yet.") && mail.contains("the oldest for two weeks"), "{mail}");
+    // and it is not said again tomorrow
+    jobs::daily(&t.app).unwrap();
+    assert_eq!(news().len(), 3);
+    // the organiser's own look
+    let s = admin::status(&t.data).unwrap();
+    let since = s.split("40 waiting for their OK, the oldest since ").nth(1).unwrap_or_else(|| panic!("{s}"));
+    assert!(since.starts_with(|c: char| c.is_ascii_digit()), "{s}");
+    // a computer that does not say how long is shown as before
+    maria.checkin();
+    let s = admin::status(&t.data).unwrap();
+    assert!(s.contains("Laptop: last in touch just now, 2 waiting for their OK, 1 held back, version"), "{s}");
 }

@@ -9,6 +9,10 @@ pub struct Config {
     pub url: String,
     /// How relatives know the organiser. Shown in the app.
     pub organiser: String,
+    /// One line that tells relatives how to reach the organiser when they are
+    /// stuck, e.g. "Call Mike on 01632 960123". Shown on the pages behind an
+    /// invitation and in the app. Empty: nothing is shown.
+    pub contact: String,
     /// Address the reverse proxy forwards to.
     pub listen: String,
     /// Uploads are refused when less than this much disk would be left.
@@ -48,6 +52,7 @@ impl Default for Config {
         Config {
             url: "http://127.0.0.1:8460".into(),
             organiser: "the family organiser".into(),
+            contact: String::new(),
             listen: "127.0.0.1:8460".into(),
             keep_free_gb: 50,
             undo_days: 30,
@@ -67,10 +72,42 @@ impl Config {
             .with_context(|| format!("No Reliquary here yet: {} is missing. Run \"reliquary init\" first", p.display()))?;
         let mut c: Config = toml::from_str(&text).with_context(|| format!("{} has a mistake in it", p.display()))?;
         c.url = c.url.trim_end_matches('/').to_string();
+        c.contact = tidy(&c.contact);
         // a container has to listen on its own network, whatever the file says
         if let Ok(l) = std::env::var("RELIQUARY_LISTEN") {
             c.listen = l;
         }
         Ok(c)
+    }
+}
+
+/// The contact line as it is shown: one line, no control characters, at most
+/// 120 characters, and ending like a sentence.
+pub fn tidy(t: &str) -> String {
+    let words: Vec<String> =
+        t.split_whitespace().map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|w| !w.is_empty()).collect();
+    let mut s: String = words.join(" ").chars().take(120).collect();
+    s.truncate(s.trim_end().len());
+    if !s.is_empty() && !s.ends_with(['.', '!', '?']) {
+        s.push('.');
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tidy;
+
+    #[test]
+    fn the_contact_line_is_one_tidy_sentence() {
+        assert_eq!(tidy(""), "");
+        assert_eq!(tidy("  \n "), "");
+        assert_eq!(tidy("Call Mike"), "Call Mike.");
+        assert_eq!(tidy("  Call\tMike   on\n01632 960123 "), "Call Mike on 01632 960123.");
+        assert_eq!(tidy("Call\u{7} Mike!"), "Call Mike!");
+        assert_eq!(tidy("Stuck? Why not call?"), "Stuck? Why not call?");
+        let long = tidy(&"word ".repeat(100));
+        assert_eq!(long.chars().count(), 120);
+        assert!(long.ends_with("word."), "{long}");
     }
 }

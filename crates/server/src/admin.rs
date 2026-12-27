@@ -30,7 +30,10 @@ pub fn init(data: &Path, url: &str, organiser: &str) -> Result<String> {
     }
     std::fs::create_dir_all(data.join("app"))?;
     let cfg = Config { url: url.trim_end_matches('/').into(), organiser: organiser.into(), ..Default::default() };
-    let mut text = toml::to_string_pretty(&cfg)?;
+    let mut text = toml::to_string_pretty(&cfg)?.replace(
+        "contact = \"\"",
+        "# One line that tells relatives how to reach you when they are stuck. It is shown on their\n# invitation page and in the app. For example: \"Call Mike on 01632 960123\"\ncontact = \"\"",
+    );
     text.push_str(
         "\n# Emails to you. Remove the # signs and fill in your mail provider's details,\n# then try it with: reliquary test-mail\n#[mail]\n#to = \"you@example.org\"\n#from = \"reliquary@example.org\"\n#host = \"smtp.example.org\"\n#port = 587\n#security = \"starttls\"\n#user = \"\"\n#password = \"\"\n",
     );
@@ -49,8 +52,15 @@ pub fn init(data: &Path, url: &str, organiser: &str) -> Result<String> {
     if url.starts_with("http://") {
         s.push_str("Warning: this address is not https. Use it only for trying things out.\n");
     }
+    s.push_str("Set \"contact\" in the settings to one line that tells relatives how to reach you.\n");
     s.push_str("Next: start \"reliquary serve\", point your reverse proxy at it, then: reliquary invite \"Name\"\n");
     Ok(s)
+}
+
+/// "12 December", in the server's own time zone.
+fn day(ts: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(ts, 0).single().map(|d| d.format("%-d %B").to_string()).unwrap_or_default()
 }
 
 fn person(c: &Connection, name: &str) -> Result<(i64, String)> {
@@ -114,6 +124,9 @@ pub fn invite(data: &Path, name: &str, new_computer: bool) -> Result<String> {
     }
     if !data.join("app/Reliquary-setup.exe").exists() && !data.join("app/Reliquary.AppImage").exists() {
         let _ = write!(s, "\nThe app itself is not on the server yet. Put the installers in {} first (see docs/OPERATING.md).\n", data.join("app").display());
+    }
+    if cfg.contact.is_empty() {
+        let _ = write!(s, "\nTip: set \"contact\" in {}, so that the invitation page and the app say how to reach you.\n", Config::path(data).display());
     }
     Ok(s)
 }
@@ -340,7 +353,11 @@ pub fn status(data: &Path) -> Result<String> {
                     let mut e = vec![format!("last in touch {}", ago(seen))];
                     for (key, word) in [("waiting", "waiting for their OK"), ("held_back", "held back"), ("failing", "could not be read")] {
                         if let Some(x) = v[key].as_u64().filter(|x| *x > 0) {
-                            e.push(format!("{} {word}", commas(x)));
+                            let mut w = format!("{} {word}", commas(x));
+                            if let Some(secs) = v["waiting_secs"].as_i64().filter(|_| key == "waiting") {
+                                let _ = write!(w, ", the oldest since {}", day(seen - secs));
+                            }
+                            e.push(w);
                         }
                     }
                     e.push(format!("version {version}"));

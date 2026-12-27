@@ -2,7 +2,7 @@
 
 use crate::config::Config;
 use crate::store::{Commit, Store};
-use crate::{db, now};
+use crate::{db, now, warnings};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -239,6 +239,21 @@ pub fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
+/// How to reach the organiser, for the pages behind an invitation. Nothing
+/// when the organiser has not said.
+fn stuck(app: &App) -> String {
+    if app.cfg.contact.is_empty() { String::new() } else { format!("<p><b>Stuck?</b> {}</p>", esc(&app.cfg.contact)) }
+}
+
+/// Whether these words were ever an invitation, used up and run out included.
+/// Only then is the person told how to reach the organiser.
+fn once_invited(c: &Connection, code: &str) -> R<bool> {
+    Ok(match invite_words(code) {
+        Some(w) => c.query_row("SELECT EXISTS(SELECT 1 FROM invites WHERE code_hash=?1)", [hash_bytes(w.as_bytes())], |r| r.get(0))?,
+        None => false,
+    })
+}
+
 /// Whom an unused invitation is for. Call `may_guess` first.
 fn invite(app: &App, c: &Connection, code: &str) -> R<Option<(i64, String, i64)>> {
     let r = look_up(c, code)?;
@@ -268,46 +283,73 @@ async fn invited(State(app): State<App>, UrlPath(code): UrlPath<String>) -> R<Js
     Ok(Json(Invited { person, organiser: app.cfg.organiser.clone() }))
 }
 
-async fn join_page(State(app): State<App>, UrlPath(code): UrlPath<String>, h: HeaderMap) -> R<Response> {
+#[derive(serde::Deserialize)]
+struct Pick {
+    /// The browser the person says they have, from the links under the steps.
+    b: Option<String>,
+}
+
+async fn join_page(State(app): State<App>, UrlPath(code): UrlPath<String>, Query(q): Query<Pick>, h: HeaderMap) -> R<Response> {
     may_guess(&app)?;
-    let found = invite(&app, &app.db.lock().unwrap(), &code)?;
+    // The steps depend on the browser, so no cache may hand one browser's page to another.
+    let fresh = [(header::CACHE_CONTROL, "no-store"), (header::VARY, "User-Agent")];
+    let (found, once) = {
+        let c = app.db.lock().unwrap();
+        let found = invite(&app, &c, &code)?;
+        let once = found.is_none() && once_invited(&c, &code)?;
+        (found, once)
+    };
     let org = esc(&app.cfg.organiser);
+    let contact = esc(&app.cfg.contact);
     let Some((_, name, until)) = found else {
-        return Ok((StatusCode::GONE, page("This invitation cannot be used", &format!("<p>It has already been used, or it is too old. Nothing is wrong with your computer. Ask {org} for a new one.</p>"))).into_response());
+        let reach = if once && !contact.is_empty() { format!(" {contact}") } else { String::new() };
+        return Ok((
+            StatusCode::GONE,
+            fresh,
+            page("This invitation cannot be used", &format!("<p>It has already been used, or it is too old. Nothing is wrong with your computer. Ask {org} for a new one.{reach}</p>")),
+        )
+            .into_response());
     };
     let code = invite_words(&code).unwrap_or_default();
     let ua = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     let phone = ua.contains("android") || ua.contains("iphone") || ua.contains("ipad");
-    let linux = ua.contains("linux") && !phone;
+    let elsewhere = phone || warnings::other_device(&ua);
+    let linux = ua.contains("linux") && !elsewhere;
     let name = esc(&name);
     let get = |k: &str| format!("/get/{code}/{k}");
-    let body = if phone {
+    let stuck = stuck(&app);
+    let body = if elsewhere {
         let day = chrono::DateTime::from_timestamp(until, 0).map(|d| d.format("%-d %B").to_string()).unwrap_or_default();
+        let first = if phone { "This part is done on a computer, not on a phone." } else { "This part is done on a Windows or Linux computer, not on this device." };
         format!(
-            "<p>This part is done on a computer, not on a phone.</p><ol><li><p>On your computer, open the internet (Edge, Chrome or Firefox).</p><li><p>At the very top, type<br><b class=k>{}</b></p><li><p>Then type your four words:<br><b class=k>{}</b></p></ol><p><small>The words work once, until {day}.</small></p>",
+            "<p>{first}</p><ol><li><p>On your computer, open the internet (Edge, Chrome or Firefox).</p><li><p>At the very top, type<br><b class=k>{}</b></p><li><p>Then type your four words:<br><b class=k>{}</b></p></ol>{stuck}<p><small>The words work once, until {day}.</small></p>",
             esc(app.cfg.url.split_once("://").map_or(app.cfg.url.as_str(), |x| x.1)),
             code.replace('-', " ")
         )
     } else {
-        let steps = if linux {
-            format!(
-                "<li><a class=b href='{}'>Get the app for Linux</a><li><p>Open your Downloads. Right-click the file, choose <b>Properties</b>, and allow it to run as a program.</p><div class='pic dl'><span>Executable as program</span><span class=on></span></div><li><p>Open the file.</p>",
-                get("linux")
+        let (list, looks) = if linux {
+            (
+                format!(
+                    "<ol><li><a class=b href='{}'>Get the app for Linux</a><li><p>Open your Downloads. Right-click the file, choose <b>Properties</b>, and allow it to run as a program.</p><div class='pic dl'><span>Executable as program</span><span class=on></span></div><li><p>Open the file.</p></ol>",
+                    get("linux")
+                ),
+                "",
             )
         } else {
-            format!(
-                "<li><a class=b href='{}'>Get the app for Windows</a><li><p>Your browser may warn that the file isn't commonly downloaded, or that it could harm your device. It says so about any program it does not know. Choose <b>Keep</b>.</p><div class='pic dl'><span>Family archive setup could harm your device. Do you want to keep it anyway?</span><span class=r>Keep</span></div><p><small>No Keep to be seen? Click the three dots beside the file.</small></p><li><p>Open the file. Windows may show a blue box. Click <b>More info</b>, then <b>Run anyway</b>.</p><div class='pic blue'><b>Windows protected your PC</b><span>Microsoft Defender SmartScreen prevented an unrecognised app from starting.</span><span><span class=r>More info</span></span><span class=e><span class=r>Run anyway</span> &nbsp; Don't run</span></div><p><small>Windows shows this for any program it has not seen often. This one was made for our family.</small></p>",
-                get("windows")
+            let b = warnings::browser(&ua, q.b.as_deref());
+            (
+                format!("<ol data-b={}>{}</ol>", b.name(), warnings::windows_steps(b, &get("windows"), &org, &contact)),
+                "\n<p><small>Looks different on your screen? Steps for <a class=p href='?b=edge'>Edge</a> · <a class=p href='?b=chrome'>Chrome</a> · <a class=p href='?b=firefox'>Firefox</a> · <a class=p href='?b=other'>another browser</a>.</small></p>",
             )
         };
         let (other, other_name) = if linux { ("windows", "Windows") } else { ("linux", "Linux") };
         format!(
-            "<p>This puts a small app on your computer. It keeps the family's photos, videos and papers safe at {org}'s house.</p><ol>{steps}</ol><p>The app starts by itself and already knows who you are.</p>
+            "<p>This puts a small app on your computer. It keeps the family's photos, videos and papers safe at {org}'s house.</p>{list}{stuck}<p>The app starts by itself and already knows who you are.</p>{looks}
 <p><small>Different computer? <a class=p href='{}'>Get it for {other_name}</a>.<br>Already have the app? <a class=p href='reliquary://join?link={}/join/{code}'>Open it with this invitation</a>.</small></p>",
             get(other), esc(&app.cfg.url)
         )
     };
-    Ok(page(&format!("Hello, {name}."), &body).into_response())
+    Ok((fresh, page(&format!("Hello, {name}."), &body)).into_response())
 }
 
 /// A relative asks for help. It reaches the organiser as an email at once.
@@ -343,7 +385,7 @@ async fn download_app(State(app): State<App>, UrlPath((code, platform)): UrlPath
     };
     let path = app.data.join("app").join(file);
     if !path.exists() {
-        return Ok((StatusCode::NOT_FOUND, page("Not ready yet", &format!("<p>The app for this kind of computer has not been put on the server yet. Please tell {}.</p>", esc(&app.cfg.organiser)))).into_response());
+        return Ok((StatusCode::NOT_FOUND, page("Not ready yet", &format!("<p>The app for this kind of computer has not been put on the server yet. Please tell {}.</p>{}", esc(&app.cfg.organiser), stuck(&app)))).into_response());
     }
     let host = app.cfg.url.split_once("://").map(|x| x.1).unwrap_or(&app.cfg.url);
     // ':' cannot be in a Windows file name; '=' stands in for it before a port
@@ -399,7 +441,7 @@ async fn join(State(app): State<App>, Json(j): Json<Join>) -> R<Json<Joined>> {
             j.os, crate::when(t)))?;
     }
     tx.commit()?;
-    Ok(Json(Joined { token, person: name, organiser: app.cfg.organiser.clone(), waiting: known }))
+    Ok(Json(Joined { token, person: name, organiser: app.cfg.organiser.clone(), waiting: known, contact: app.cfg.contact.clone() }))
 }
 
 // ---------------------------------------------------------------- everyday
@@ -444,6 +486,7 @@ async fn checkin(State(app): State<App>, h: HeaderMap, Json(s): Json<CheckIn>) -
         archive_full: full,
         rules: crate::admin::rules_text(&app.data)?,
         requests,
+        contact: app.cfg.contact.clone(),
     }))
 }
 

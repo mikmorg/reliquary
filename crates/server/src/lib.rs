@@ -8,6 +8,7 @@ pub mod db;
 pub mod jobs;
 pub mod mail;
 pub mod store;
+pub mod warnings;
 
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()

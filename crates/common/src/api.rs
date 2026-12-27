@@ -61,6 +61,9 @@ pub struct Joined {
     pub organiser: String,
     /// The organiser has to confirm this computer before it can do anything.
     pub waiting: bool,
+    /// One line that says how to reach the organiser, or empty.
+    #[serde(default)]
+    pub contact: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
@@ -72,6 +75,10 @@ pub struct CheckIn {
     pub held_back: u64,
     /// Seconds since an update first failed, if one is failing.
     pub update_failing_secs: Option<u64>,
+    /// Seconds the oldest thing has been waiting for the person's yes, if
+    /// anything is. An age, not a time: the two clocks are never compared.
+    #[serde(default)]
+    pub waiting_secs: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -84,6 +91,9 @@ pub struct CheckedIn {
     /// Changes whenever this person's list of kept things changes.
     pub mine_rev: String,
     pub requests: Vec<RequestState>,
+    /// One line that says how to reach the organiser, or empty.
+    #[serde(default)]
+    pub contact: String,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

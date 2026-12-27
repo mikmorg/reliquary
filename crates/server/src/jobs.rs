@@ -4,7 +4,7 @@
 use crate::api::App;
 use crate::{db, mail, now};
 use anyhow::Result;
-use reliquary_common::human_size;
+use reliquary_common::{how_long, human_size, items};
 use rusqlite::params;
 
 const DAY: i64 = 86400;
@@ -84,6 +84,7 @@ pub fn daily(app: &App) -> Result<()> {
     }
     silent(app, &c, t)?;
     failing_updates(&c, t)?;
+    stuck(app, &c, t)?;
     backup(app, &c)?;
     digest(app, &c)
 }
@@ -112,6 +113,64 @@ fn failing_updates(c: &rusqlite::Connection, t: i64) -> Result<()> {
             db::news(c, &format!("update-{id}"), false, 14 * DAY, &format!(
                 "{person}'s computer \"{name}\" has been failing to update for {} days. It keeps working on its old version.", secs / DAY))?;
         }
+    }
+    Ok(())
+}
+
+/// People who may need a call: someone who joined and has added nothing, and
+/// someone whose new things have waited a long time for their yes. Each is
+/// said at most every thirty days.
+fn stuck(app: &App, c: &rusqlite::Connection, t: i64) -> Result<()> {
+    let touch = |seen: i64| if t - seen > 2 * DAY { format!(" The computer was last in touch {} days ago.", (t - seen) / DAY) } else { String::new() };
+    let waiting = |status: &str| {
+        let v = serde_json::from_str::<serde_json::Value>(status).unwrap_or_default();
+        (v["waiting"].as_u64().unwrap_or(0), v["waiting_secs"].as_i64())
+    };
+    // joined, and nothing has arrived since
+    let new: Vec<(i64, String, i64)> = c
+        .prepare(
+            "SELECT p.id,p.name,MIN(k.created) FROM persons p JOIN computers k ON k.person=p.id AND k.state='active'
+             WHERE NOT EXISTS(SELECT 1 FROM sightings s WHERE s.person=p.id) GROUP BY p.id HAVING MIN(k.created)<=?1 ORDER BY p.id",
+        )?
+        .query_map([t - 5 * DAY], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, person, joined) in new {
+        let (name, seen, status): (String, i64, String) = c.query_row(
+            "SELECT name,last_seen,status FROM computers WHERE person=?1 AND state='active' ORDER BY last_seen DESC, id DESC LIMIT 1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let mut text = format!("{person} joined {} days ago and has added nothing yet.", (t - joined) / DAY);
+        let n = waiting(&status).0;
+        if n > 0 {
+            text.push_str(&format!(" {} {} waiting for their OK on the computer \"{name}\".", items(n), if n == 1 { "is" } else { "are" }));
+        }
+        text.push_str(&touch(seen));
+        text.push_str(" A call from you may help.");
+        db::news(c, &format!("nothing-{id}"), false, 30 * DAY, &text)?;
+    }
+    // added before, and now things wait and wait
+    let rows: Vec<(i64, String, String, i64, String)> = c
+        .prepare(
+            "SELECT k.id,p.name,k.name,k.last_seen,k.status FROM computers k JOIN persons p ON p.id=k.person
+             WHERE k.state='active' AND k.last_seen>?1 AND EXISTS(SELECT 1 FROM sightings s WHERE s.person=k.person) ORDER BY k.id",
+        )?
+        .query_map([t - app.cfg.silent_days * DAY], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, person, name, seen, status) in rows {
+        let (n, Some(secs)) = waiting(&status) else { continue };
+        // the computer's own count of the wait, and the time since it said so
+        let age = secs.max(0) + (t - seen).max(0);
+        if n == 0 || age < 14 * DAY {
+            continue;
+        }
+        let long = how_long(age as u64);
+        let said = if n == 1 {
+            format!("{person} has 1 item waiting for their OK on the computer \"{name}\", for {long}. It is not in the archive until {person} says yes in the app.")
+        } else {
+            format!("{person} has {} waiting for their OK on the computer \"{name}\", the oldest for {long}. They are not in the archive until {person} says yes in the app.", items(n))
+        };
+        db::news(c, &format!("waiting-{id}"), false, 30 * DAY, &format!("{said}{} A call from you may help.", touch(seen)))?;
     }
     Ok(())
 }
