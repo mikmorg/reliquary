@@ -7,7 +7,7 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d); trap 'env -i WINEPREFIX="$tmp/w" PATH=/usr/bin wineserver -k 2>/dev/null || true; rm -rf "$tmp" || true' EXIT
 code=river-apple-seven-moon
-w() { env -i HOME="$tmp" PATH=/usr/bin:/bin:/usr/lib/wine DISPLAY="$DISPLAY" WINEPREFIX="$tmp/w" WINEDEBUG=-all timeout 90 "$@" >/dev/null 2>&1; }
+w() { env -i HOME="$tmp" PATH=/usr/bin:/bin:/usr/lib/wine DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" WINEPREFIX="$tmp/w" WINEDEBUG=-all timeout 90 "$@" >/dev/null 2>&1; }
 cp "$root"/target/x86_64-pc-windows-gnu/release/bundle/nsis/"Family archive"_*_x64-setup.exe "$tmp/Family archive setup ($code at photos.example.org) (1).exe"
 # pretend that WebView2 is there, as it is on any current Windows
 w wine64 reg add 'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' /v pv /d 120.0.0.0 /f
@@ -24,4 +24,8 @@ w wine "$tmp/Family archive setup ($code at photos.example.org) (1).exe" /S
 w wine "$local_/Family archive/uninstall.exe" /S; sleep 4
 [ ! -f "$app" ] || { echo "FAILED: still there after removing"; exit 1; }
 [ "$(cat "$local_/app.reliquary.family/engine/identity.json")" = precious ] || { echo "FAILED: removing the program touched the data"; exit 1; }
-echo "installer: installs silently, carries the invitation, leaves data alone"
+# opened by hand: no pages and no questions, and the program is there
+env -i HOME="$tmp" PATH=/usr/bin:/bin:/usr/lib/wine DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" WINEPREFIX="$tmp/w" WINEDEBUG=-all timeout 60 wine "$tmp/Family archive setup ($code at photos.example.org) (1).exe" >/dev/null 2>&1 &
+for _ in $(seq 40); do [ -f "$local_/Family archive/invite.txt" ] && break; sleep 1; done
+[ -f "$app" ] && [ -f "$local_/Family archive/invite.txt" ] || { echo "FAILED: opened by hand, it waits for somebody to press a button"; exit 1; }
+echo "installer: installs with and without a sound, asks nothing, carries the invitation, leaves data alone"

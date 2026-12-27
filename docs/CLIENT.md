@@ -527,6 +527,7 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 | **Sending** | How long it will take, that the computer may be switched off, and "Stop, that was a mistake". |
 | **A folder that is gone** | "Can't find the folder. Is it on a drive that is unplugged, or has it been moved or renamed?", with "Show me where it is now". Nothing is sent again. |
 | **Adding without asking** | Moved under "More", and confirmed in one sentence. |
+| **Installing on Windows** | After the warnings nothing more has to be pressed: no pages about folders or shortcuts, and the app opens in front, never under the taskbar. |
 | **Closing the window** | Says once that it keeps working, and how to open it again. |
 | **Help** | Six plain questions, "Tell Mike something is wrong" (what they write, and a report without file names, by email), and larger text. |
 | **Notices** | Clicking one opens what it speaks of. |
@@ -551,7 +552,7 @@ Built and tested by program: everything above except the phone apps and Google's
 **Not yet proven, because it needs real equipment**
 
 - iCloud for Windows with a real library (the test above).
-- A real Windows computer. The Windows program and installer were tested under Wine, which does not cover Smart App Control, SmartScreen or the real WebView2.
+- Microsoft's own verdict on the installer. A real Windows 11 was used from the invitation page in Edge to removing the app (2026-12-27, in an emulator without internet). There SmartScreen said that it could not be reached. With internet it says "Windows protected your PC", and Smart App Control, where it is switched on, refuses the program.
 - Copying from a phone by cable. The copying itself is tested; talking to a real phone is not.
 - Previews of papers were tested with files made by LibreOffice, not by Microsoft Office. A file held open was tested under Wine, not with a real Outlook.
 - Google exports as Google makes them today. Tested with archives built to the same pattern.

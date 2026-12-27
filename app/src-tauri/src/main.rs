@@ -128,19 +128,52 @@ fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        to_front(&w);
         let _ = app.emit("shown", ());
         return;
     }
-    let r = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title(NAME)
-        .inner_size(820.0, 760.0)
-        .min_inner_size(360.0, 480.0)
-        .center()
-        .build();
-    if let Err(e) = r {
-        eprintln!("window: {e}");
+    let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title(NAME).min_inner_size(360.0, 480.0);
+    b = match app.primary_monitor().ok().flatten() {
+        Some(m) => {
+            let (a, s) = (m.work_area(), m.scale_factor());
+            let [x, y, w, h] = place([a.position.x as f64 / s, a.position.y as f64 / s, a.size.width as f64 / s, a.size.height as f64 / s]);
+            b.inner_size(w, h).position(x, y)
+        }
+        None => b.inner_size(820.0, 640.0).center(),
+    };
+    // once more when there is something to see: at first the installer or the
+    // browser may still take the foreground back
+    let fresh = AtomicBool::new(true);
+    b = b.on_page_load(move |w, p| {
+        if p.event() == tauri::webview::PageLoadEvent::Finished && fresh.swap(false, Relaxed) {
+            to_front(&w);
+        }
+    });
+    match b.build() {
+        Ok(w) => to_front(&w),
+        Err(e) => eprintln!("window: {e}"),
     }
+}
+
+/// Where the window goes, and how large: in the middle of what the taskbar
+/// leaves free, and never under it. On a small laptop the largest button would
+/// otherwise be where nobody can press it.
+fn place([x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    // the title bar and the edges come on top of the inside
+    const FRAME: (f64, f64) = (16.0, 40.0);
+    let iw = 820f64.min(w - FRAME.0).max(360.0);
+    let ih = 760f64.min(h - FRAME.1).max(480.0);
+    [x + ((w - iw - FRAME.0) / 2.0).max(0.0), y + ((h - ih - FRAME.1) / 2.0).max(0.0), iw, ih]
+}
+
+/// Windows lets a program that has just been started open its window behind the
+/// others. Somebody who has just installed it would think that nothing happened.
+fn to_front(w: &tauri::WebviewWindow) {
+    if cfg!(windows) {
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_always_on_top(false);
+    }
+    let _ = w.set_focus();
 }
 
 fn tell(app: &AppHandle, text: &str) {
@@ -486,4 +519,19 @@ fn main() {
             tauri::RunEvent::Exit => app.state::<Eng>().shut_down(),
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place;
+    #[test]
+    fn the_window_is_never_under_the_taskbar() {
+        for (sw, sh) in [(1024.0, 768.0), (1366.0, 768.0), (1280.0, 720.0), (1920.0, 1080.0), (1536.0, 864.0)] {
+            for (area, what) in [([0.0, 0.0, sw, sh - 48.0], "below"), ([0.0, 48.0, sw, sh - 48.0], "above")] {
+                let [x, y, w, h] = place(area);
+                assert!(x >= area[0] && y >= area[1] && x + w + 16.0 <= area[0] + area[2] && y + h + 40.0 <= area[1] + area[3], "{sw}x{sh}, {what}: {x} {y} {w} {h}");
+            }
+        }
+        assert_eq!(place([0.0, 0.0, 1920.0, 1040.0])[2..], [820.0, 760.0]);
+    }
 }
