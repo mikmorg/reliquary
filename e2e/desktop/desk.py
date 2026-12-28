@@ -77,17 +77,22 @@ def find(name, near=None, role=None):
     want = name.lower()
     got = []
     around = None
+    waiting = False
     for o, r, n, own, st in on_screen():
         t = n or own
         if near and near.lower() in (n + " " + own).lower() and r not in ("frame", "document web", "section", "panel", "filler", "form"): around = box(o)
         if role and r != role: continue
-        if r not in CLICKABLE or not st.contains(ENABLED) and r not in ("label", "static", "section", "icon", "table cell", "list item", "image"): continue
         low = t.lower()
+        # a new screen takes no press for a moment. The thing is there but not yet to be pressed:
+        # wait for it, as a person would, and do not take something else of the same name for it
+        if r in ("push button", "button", "toggle button", "check box") and not st.contains(ENABLED) and st.contains(SHOWING) and (low == want or low.startswith(want)): waiting = True
+        if r not in CLICKABLE or not st.contains(ENABLED) and r not in ("label", "static", "section", "icon", "table cell", "list item", "image"): continue
         if low == want or low.startswith(want) or want in low:
             bx = box(o)
             if bx[2] <= 0 or bx[0] < -5000: continue  # there in name only
             button = r in ("push button", "button", "check box", "link", "toggle button", "menu item", "entry", "text", "summary", "disclosure triangle", "toggle", "search box")
             got.append(((not button, low != want, not low.startswith(want), len(t)), o, near and around))
+    if waiting: return None
     if near:
         # the one on the same line as, or the first after, what it is near
         spot = next((box(o) for o, r, n, own, _ in on_screen() if near.lower() in (n + " " + own).lower() and r not in ("frame", "document web", "section", "panel", "filler", "form")), None)
@@ -127,7 +132,7 @@ def point(name, near, role, secs):
     if vw <= 0 or vh <= 0: vx, vy, vw, vh = 0, 0, 1280, 1000
     for _ in range(60):
         x, y, w, h = box(o)
-        if h > 0 and vy + 6 < y + h / 2 < vy + vh - 6: break
+        if h > 0 and vy + 30 < y + h / 2 < vy + vh - 30: break  # well inside: the frame is a little larger than what shows
         X("mousemove", int(vx + vw / 2), int(vy + vh / 2)); X("click", 5 if y > vy else 4); time.sleep(0.12)
     # let the screen come to rest, or the click lands where the thing was
     for _ in range(20):
