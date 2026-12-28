@@ -102,7 +102,10 @@ def set_up():
     # as docs/OPERATING.md says
     dc("run", "--rm", "--no-deps", "server", "reliquary", "init", "--url", "https://archive.family.test", "--organiser", "Mike")
     t = E2E / "server/reliquary.toml"
-    t.write_text(re.sub(r"(?m)^keep_free_gb.*", "keep_free_gb = 1", t.read_text()) + '\n[mail]\nto = "mike@family.test"\nfrom = "reliquary@family.test"\nhost = "mail"\nport = 1025\nsecurity = "none"\n')
+    conf = re.sub(r"(?m)^keep_free_gb.*", "keep_free_gb = 1", t.read_text())
+    check(re.search(r"(?m)^contact = ", conf), "the settings have a line for how to reach the organiser")
+    conf = re.sub(r"(?m)^contact = .*", 'contact = "Call Mike on 555 0142"', conf)
+    t.write_text(conf + '\n[mail]\nto = "mike@family.test"\nfrom = "reliquary@family.test"\nhost = "mail"\nport = 1025\nsecurity = "none"\n')
     for f in (ROOT / "dist/app").iterdir(): shutil.copy2(f, E2E / "server/app")
     own(E2E / "server", 8460)
     # what Maria has: photos, a large film, letters, and things that should be left alone
@@ -133,6 +136,7 @@ def joining(maria):
     maria.see("Were you invited?", 60)
     maria.write(w.title()); maria.shot("front-page"); maria.key("Return")
     maria.see("Hello, Maria.")
+    maria.see("Call Mike on 555 0142")
     maria.shot("invitation")
     maria.click("Get the app for Linux")
     d = maria.home / "Downloads"
@@ -160,11 +164,26 @@ def first_run(maria):
     maria.run("pkill", "pcmanfm", ok=False)
     maria.click("Add 3 collections")
     maria.click("Yes, ask me first")
-    maria.see("report on", 60)
-    maria.shot("main-screen")
+    # no main screen in between: one report after another, the smallest folder first
+    maria.see("5 items from Genealogy will be added", 60)
+    maria.see("2 more folders after this one")
     check(safe("Maria") in (-1, 0), "nothing is sent before she has said yes")
-    maria.click("See the report", "Pictures")
-    maria.see("20 items from Pictures will be added, for the whole family")
+    maria.shot("first-report")
+    maria.click("Add 5 items")
+
+    say("Papers: found by name, looked into, and held back with one tick")
+    maria.see("10 items from Documents will be added, for only you and Mike", 60)
+    maria.see("1 more folder after this one")
+    maria.click("Show the folders inside"); maria.click("Find by name"); maria.write("tax"); maria.key("Return")
+    maria.see('Names with "tax"'); maria.click("Everything here"); maria.see("Held back 6 items")
+    maria.click("‹ Back"); maria.see("4 items from Documents will be added")
+    maria.click("Look inside", "Family"); maria.click("By kind of file"); maria.see("Word documents · 1 item"); maria.click("Open", "Word documents · 1 item")
+    maria.click("letter.docx"); maria.see("Dear Grandma,"); maria.shot("letter")
+    maria.click("‹ Word documents"); maria.click("‹ Back"); maria.click("Back to the report")
+    maria.click("Add 4 items")
+
+    say("Photos: looked at as pictures, and one of them held back")
+    maria.see("20 items from Pictures will be added, for the whole family", 60)
     maria.click("Show the folders inside")
     maria.click("Look inside", "2019 Beach"); maria.see("You do not have to look through them")
     maria.click("By kind of file"); maria.click("Open", "14 items")
@@ -174,25 +193,20 @@ def first_run(maria):
     maria.click("‹ Pictures"); maria.click("‹ Back"); maria.click("Back to the report")
     maria.see("19 items from Pictures will be added"); maria.see('IMG_2003.jpg in "2019 Beach"')
     maria.shot("report")
-    maria.click("Add 19 items"); maria.see("19 items are safe in the family archive", 60); maria.shot("done"); maria.click("Done")
-    check(safe("Maria") == 19, "the server has 19")
+    maria.click("Add 19 items")
 
-    say("Papers: found by name, looked into, and held back with one tick")
-    maria.click("See the report", "Documents")
-    maria.see("10 items from Documents will be added, for only you and Mike")
-    maria.click("Show the folders inside"); maria.click("Find by name"); maria.write("tax"); maria.key("Return")
-    maria.see('Names with "tax"'); maria.click("Everything here"); maria.see("Held back 6 items")
-    maria.click("‹ Back"); maria.see("4 items from Documents will be added")
-    maria.click("Look inside", "Family"); maria.click("By kind of file"); maria.see("Word documents · 1 item"); maria.click("Open", "Word documents · 1 item")
-    maria.click("letter.docx"); maria.see("Dear Grandma,"); maria.shot("letter")
-    maria.click("‹ Word documents"); maria.click("‹ Back"); maria.click("Back to the report")
-    maria.click("Add 4 items"); maria.see("4 items are safe in the family archive", 60); maria.see("Only you and Mike can see them"); maria.click("Done")
-    maria.click("See the report", "Genealogy"); maria.click("Add 5 items"); maria.see("5 items are safe", 60); maria.click("Done")
+    # after the last yes the main screen, which shows what was made safe; nothing to press
+    maria.see("19 items from Pictures are safe in the family archive", 60)
+    maria.see("4 items from Documents are safe in the family archive")
+    maria.see("Only you and Mike can see them")
+    until("the server to have 28", lambda: safe("Maria") == 28, 60)
+    maria.shot("made-safe")
+    maria.see("Next: the photos on your phone", 30); maria.shot("phone-next"); maria.click("Not now")
     maria.see("Everything is safe."); maria.see("28 items from your folders are in the family archive"); maria.shot("everything-safe")
 
 def interrupted(maria):
     say("A large film goes while the server is restarted and the proxy fails")
-    maria.click("Watch another folder"); maria.click("Videos"); maria.click("The whole family")
+    maria.click("Add another folder"); maria.click("Videos"); maria.click("The whole family")
     maria.see("1 item from Videos will be added", 60)
     maria.click("Add 1 item"); maria.see("Sending 1 of 1"); maria.see("switch it off at night")
     up = E2E / "server/uploads"
@@ -201,7 +215,7 @@ def interrupted(maria):
     dc("kill", "-s", "KILL", "server"); part = max((f.stat().st_size for f in up.iterdir()), default=0)
     check(0 < part < 300_000_000, "it was cut off in the middle"); time.sleep(3)
     dc("up", "-d", "server"); time.sleep(2); dc("restart", "-t", "0", "proxy")
-    maria.see("1 item is safe in the family archive", 200); maria.click("Done")
+    maria.see("1 item from Videos is safe in the family archive", 200)
     check(safe("Maria") == 29, "29 safe")
 
 def closing(maria):
@@ -222,21 +236,21 @@ def moved_and_new(maria):
     (maria.home / "Genealogy").rename(maria.home / "Family history")
     maria.see("Can't find the folder \"Genealogy\"", 60); maria.shot("lost-folder")
     maria.click("Show me where it is now"); maria.choose_folder("Family history")
-    maria.see("Found it. Family history is being watched again"); maria.see("Everything is safe.", 40)
+    maria.see("Found it. Family history is being looked after again"); maria.see("Everything is safe.", 40)
     check(safe("Maria") == 29, "nothing was sent again")
     put(maria.home / "Documents/Family/new letter.txt", "Dear all, a new letter.\n".encode(), time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))); own(maria.home / "Documents", 1000)
 
 def second_person(maria):
     say("José shares this computer and is added with his own invitation")
     w = words(reliquary("invite", "José"))
-    maria.click("Help"); maria.click("Someone else uses this computer too"); maria.shot("help"); maria.click("Use their invitation")
+    maria.click("Help"); maria.see("Call Mike on 555 0142"); maria.click("Someone else uses this computer too"); maria.shot("help"); maria.click("Use their invitation")
     maria.click("Invitation"); maria.write(f"archive.family.test {w}"); maria.key("Return")
     maria.see("This computer already keeps Maria's things"); maria.shot("second-person"); maria.click("Yes, add José")
     maria.see("Hello, José. You're in."); maria.click("Continue")
     put(maria.home / "Music/José sings.mp3", b"la la la", "2018-02-02"); own(maria.home / "Music", 1000)
-    maria.click("Watch another folder"); maria.click("José's"); maria.click("Another folder"); maria.choose_folder("Music")
+    maria.click("Add another folder"); maria.click("José's"); maria.click("Another folder"); maria.choose_folder("Music")
     maria.see("Who should see what is in Music?"); maria.click("Only José and Mike")
-    maria.see("1 item from Music will be added, for only José and Mike", 60); maria.click("Add 1 item"); maria.see("is safe in the family archive", 60); maria.click("Done")
+    maria.see("1 item from Music will be added, for only José and Mike", 60); maria.click("Add 1 item"); maria.see("1 item from Music is safe in the family archive", 60)
     maria.shot("two-people")
     check(safe("José") == 1 and safe("Maria") == 29, "each has their own")
 
@@ -254,7 +268,8 @@ def help_and_loss(maria):
 def new_items(maria):
     say("The new letter waits for her OK; clicking the notice leads to it")
     maria.see("waiting for your OK", 260); maria.shot("waiting")
-    maria.click("Look at it"); maria.see("1 item from Documents will be added"); maria.click("Add 1 item"); maria.see("is safe in the family archive", 60); maria.click("Done")
+    maria.click("Look at it"); maria.see("1 new item in Documents"); maria.see("new letter.txt"); maria.shot("one-new-item")
+    maria.click("Add this one"); maria.see("1 item from Documents is safe in the family archive", 60)
     check(safe("Maria") == 30, "30 safe")
 
 def switched_off(maria):

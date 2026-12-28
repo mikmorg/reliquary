@@ -212,7 +212,7 @@ The owner first described two modes, one for a relative with little feel for tec
 | Finding | "Looking for photos, videos and documents on this computer." Nothing is sent. |
 | Findings | "We found these on your computer": one line per collection, with its name, where it is in plain words, roughly how many items of what kind, and the years they span. Each line has three choices: the whole family · only me and [organiser's name] · don't add. The owner confirmed that even the least technical relative is shown all three. |
 | One question | "Before anything is sent, should I show you what it is?" Two large choices; "Yes, ask me first" is the usual one and the larger. |
-| Home | The chosen collections, each with its report ready to review (or already sending, if the answer was "just add them"). |
+| The reports, one after another | After "Yes, ask me first" there is no main screen in between: the first report comes as soon as it is ready, each yes leads straight to the next report, and the main screen comes after the last. The smallest collection is looked through first, so the first report is there in seconds while the largest is still being read. Each report says how many more follow. (After "just add them" the main screen comes at once, already sending.) |
 
 **If the person chooses by hand:** they go straight to Home, add folders one at a time, and say for each who should see it. They are not asked the question above: they always review the report before sending, and can switch a single folder to "add new items without asking" later. They can also run the search at any time from Home.
 
@@ -237,14 +237,14 @@ This is what a watched folder does once it exists, whether the search found it o
 | Which folder | Pictures, Documents, Desktop by name, or "Another folder…". |
 | Looking | "Looking through Pictures: 920 of 1,840 files checked. Nothing has been sent." |
 | Report | The three groups and one button: "Add N items to the family archive". |
-| Sending | Progress. The window can be closed; it carries on. |
-| Done | "N items are safe in the family archive". The folder now shows as Watching. |
+| After the yes | No screen of its own since 2026-12-27. The window goes on to the next thing that needs a yes, or to the main screen, and a small note says "You said yes to N items from Pictures. They are being sent in the background.", with "Stop sending Pictures". |
+| Safe | On the main screen, once the archive has confirmed it: "N items from Pictures are safe in the family archive", who can see them, and some of the pictures themselves. Nothing to press. |
 
 After the first agreement:
 
 - **New files** are noticed, left alone until they have stopped changing for a few minutes, and classified the same way.
-  - **Default: they wait for an OK.** One notice ("6 new items appeared in Pictures"), a short report, one button. At most one notice a day per folder.
-  - **Option, per folder: "Add new items without asking me".** Offered on the notice and on the folder's line on the Home screen; off until the person ticks it; can be unticked at any time. The ignore rules still apply, and the app still records what it sent, shown as a summary ("12 items were added from Pictures this week").
+  - **Default: they wait for an OK.** One notice ("6 new items in Pictures are waiting for your OK."). Up to twelve are shown as the items themselves, each with a tick, and one button; more than that, the report. At most one notice a day for the whole computer.
+  - **Option, per folder: "Add new items without asking me".** Under "More" on the folder's line; off until the person switches it on, and confirmed in one sentence; can be switched off at any time. The app offers it once by itself, after five yeses in a row to everything new in a folder (see "After the first relative tried it"). The ignore rules still apply, and the app still records what it sent, shown as a summary ("12 items were added from Pictures this week").
 - **Changed files** (same name, new content) are treated as new items. The earlier version stays in the archive.
   - **Large files that keep changing**, such as mailboxes and databases (50 MB or more), are looked at again at most once a week, because every version is kept whole. The report lists them under "Changing all the time".
 - **A file that another program keeps to itself** (Outlook and its mailbox) is listed as "Open in Outlook. It goes in soon after that is closed", and is tried again every quarter of an hour.
@@ -261,13 +261,15 @@ Proposed design. The owner has agreed that the tray menu has no "Quit". It is sh
 
 ### The tray icon
 
-Closing the window does not stop the app. The first time, the window says so before it goes: "It keeps working in the background", and how to open it again.
+Closing the window does not stop the app. The first time, the window says so before it goes: "It keeps working in the background", and how to open it again. On Windows, where the installer leaves a "Family archive" picture on the desktop, it names that first ("double-click Family archive on your desktop"), because the picture near the clock is often hidden behind the small arrow. Where there is no such picture it names the one near the clock, as before.
+
+While the app starts, the window's title reads "Family archive · Starting…" and the window itself says "Starting…", so that a slow computer does not look as if nothing happened.
 
 The icon has four states and no more:
 
 | State | Meaning | What hovering shows |
 |---|---|---|
-| Plain | Everything is safe | "Everything is safe." or, for a few minutes after something new appears, "Looking at 1 new item. The rest is safe." |
+| Plain | Everything is safe | "Everything is safe." or, for a few minutes after something new appears, "Looking at 1 new item. The rest is safe." Before any folder was added: "No folder has been added yet." |
 | Moving | Sending | "Sending 120 of 559" |
 | Dot | Waiting for the person | "6 new items are waiting for your OK" |
 | Warning | Something has been wrong for a while | "Can't reach the family archive. Nothing is lost." |
@@ -283,14 +285,19 @@ There is no "Quit" (agreed by the owner). A relative who quits would silently st
 
 ### Notices
 
-Windows notifications, never more than one a day, never at night. Six kinds:
+Windows notifications, never more than one a day for the whole computer (also when two people share it), never at night. Seven kinds:
 
-1. **Waiting:** "6 new items in Pictures are waiting for your OK."
-2. **Finished:** "559 items from Pictures are safe in the family archive." Once per accepted report.
+1. **Waiting:** "6 new items in Pictures are waiting for your OK." One notice speaks for all of a person's folders ("5 new items in 2 folders are waiting for your OK."). Its words are made at the moment it is shown, from what is true then; if nothing waits any more, it is not shown. It is held back while the window is open and for an hour after, because what waits is on the screen. Clicking it opens the first thing that waits.
+   - **A first report is ready:** "Pictures is ready to add to the family archive. Nothing is sent until you say yes. Open Family archive to look."
+   - **Reminders:** once when the oldest wait is a week old and once at three weeks, with the true age ("…, the oldest for a week. They are not in the family archive yet. Open Family archive to look at them."). Never a third for the same wait. "Not now" on a report puts the next one a week off.
+2. **Finished:** "559 items from Pictures are safe in the family archive." Once per accepted batch, with the number the archive confirmed. It is not shown if the person has already seen the same sentence in the window.
 3. **Weekly summary**, only for folders set to add without asking: "This week, 42 photos were added."
 4. **Every two to three months:** new collections found, and how many items are held back.
 5. **A problem that has lasted** (see below).
 6. **A whole folder has gone** from the computer (see "Getting something back").
+7. **iPhone photos have arrived**, for someone who set up iCloud from the app's steps: "Your iPhone photos have arrived on this computer. Open to choose who should see them."
+
+With two people on the computer, a notice about one person's things begins with their name ("José: …").
 
 Email is kept for one case the app cannot report itself: the computer has not been in touch for a long time.
 
@@ -301,7 +308,7 @@ Every problem message says three things: what happened, whether anything is lost
 | Situation | What the person sees | What they must do |
 |---|---|---|
 | Cannot reach the home server | Nothing for the first day. Then: "Can't reach the family archive since Tuesday. Nothing is lost. It keeps trying." | Nothing |
-| A watched folder is missing (drive unplugged) | On the folder's line: "Not connected. Plug in drive D: and it carries on." | Plug it in, or choose "Stop watching" |
+| A watched folder is missing (drive unplugged) | On the folder's line: "Not connected. Plug in drive D: and it carries on." | Plug it in, or choose "Stop looking after this folder" |
 | Some files could not be read | In the report: "Could not be read: 3", with names and the reason ("open in another program") | Usually nothing; it tries again |
 | iCloud has not downloaded some photos yet | "Waiting for iCloud to download 240 photos." | Nothing |
 | On battery or a metered connection | "Paused while on battery." | Nothing |
@@ -311,7 +318,7 @@ Every problem message says three things: what happened, whether anything is lost
 
 ### On each folder's line
 
-Behind one "More" button: see the report · open up to the whole family (or ask to make it personal again) · stop watching. "Stop watching" says plainly that everything already in the archive stays there.
+Behind one "More" button: see the report · open up to the whole family (or ask to make it personal again) · add new files without asking · stop looking after this folder. The last says plainly that new files will no longer be added and that everything already in the archive stays there.
 
 ## Phone photos, collected by the computer
 
@@ -472,7 +479,11 @@ On an item's own screen, on a whole folder, or on part of one, with one confirma
 
 ## Reminders
 
-"N new items are waiting for your OK", "N items are still waiting to finish sending", and an occasional "any other folders or albums worth adding?".
+On the computer, as notices (see "Notices"): when new items or a first report wait for a yes, again after one week and after three weeks, and an occasional "any other folders worth adding?". The first line of the main screen says the same whenever the window is opened, and from a week on since when ("The oldest has been waiting since 14 December.").
+
+To the organiser, in the daily email: who has had items waiting for two weeks or more, and who joined five days ago or more and has added nothing. Counts and ages only, never names of files. The app's Help tells relatives that the organiser can see this.
+
+**Not by email to relatives.** The brief asks for reminders "by email and on the device". The server knows no relative's email address, so they are reminded on the device only, and the organiser is told when that has not worked. See "For the owner to decide".
 
 ## The organiser's side: one command and some emails
 
@@ -539,7 +550,29 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 
 **When the archive is full**, nothing new goes, and the app says so. Files the archive already holds are still recorded, because that takes no room.
 
-## Where this stands (2026-12-26)
+## After the first relative tried it (2026-12-27)
+
+Eleven improvements were recommended after that, and the owner said "make all of your recommended improvements". As built:
+
+| What | What a person meets now |
+|---|---|
+| **Starting** | The title bar says "Family archive · Starting…" and the window says "Starting…" at once, before anything else is ready. After eight seconds: "Still starting. This can take a minute on a slower computer. Your files are not touched." The app's log now records how long each part of starting took. Whether the slow start itself is shorter has not been tried on that computer again. |
+| **One report after another** | After the first-run question, the reports come one after another, smallest folder first, from yes to yes, and then the main screen. Each says how many more follow. "‹ Not now" leaves one for later; "Leave this folder out after all" drops it. A yes covers exactly what the report showed: if something it showed is gone or changed by then, nothing is sent and the report is shown again. |
+| **A few new items** | Up to twelve new items are shown as the items themselves, with a tick each, instead of a report: "3 new items in Pictures", "Add these 3". Unticking holds an item back. A single item is shown large, with "Add this one" and "Hold this one back". "See the full report" is always there. |
+| **What was just made safe** | No "Done" screen. On the main screen, once the archive has confirmed it: "19 items from Pictures are safe in the family archive. They are kept for the whole family." with a strip of the pictures, or some of the names. It stays until the person has seen it. |
+| **The phone as the next step** | Once, after the first folders are agreed: "Next: the photos on your phone", with "Set it up" and "Not now". If the person sets up iCloud and the photos arrive later, the app says so and asks who should see them. |
+| **Reminders** | What waits for a yes is mentioned again after a week and after three weeks, and the organiser's daily email names who has been stuck for two weeks, or has added nothing five days after joining. |
+| **Adding without asking, offered once** | After five yeses in a row to everything new in a folder, each at least 20 hours after the one before: "You have said yes to everything new in Pictures 5 times in a row. Should the app add new files there by itself from now on, without asking you first? Asking first is just as good: choose what suits you." "No, keep asking me" comes first. Never for Desktop, Downloads or folders fed by a phone, and never a second time for the same folder. |
+| **Who to call** | The organiser sets one line (`contact` in the server's settings), such as "Call Mike on 01632 960123". It appears after "Stuck?" on the invitation page and in the app: Help, the phone steps, while waiting to be confirmed, and when the computer is no longer connected. Never on the public front page. |
+| **The browser's own warning** | The invitation page shows the steps for the browser it is opened in (Edge, Chrome, Firefox, or any other), with a picture of that browser's warning, then the Windows one. A link switches to another browser's steps. The sentences say "may": what each browser really shows for this installer was not checked on each of them. |
+| **Words** | Relatives read "add" and "look after", never "watch": "Add another folder", "Stop looking after this folder", "No folder has been added yet." (This text, and what the organiser reads, still says "watched folder".) The closing message names the picture on the desktop where there is one. |
+| **Signing for Windows** | Nothing a relative meets. The release script can now sign the installer when the owner gives it a command; no certificate has been bought. See `docs/OPERATING.md`, "The Windows warning". |
+
+Also since then: every button is held for one second after a screen changes and a pressed button cannot be pressed twice, so a double click never agrees to two things; and when something stands in the way of sending (a pause, the battery, no connection, a full archive, a computer not yet confirmed), the report says so above its button, and when the yes will take effect.
+
+**Left out on purpose:** one button for several folders; agreeing from the main screen or from a notice; a third reminder; emails to relatives; offering "add without asking" a second time, or switching it on by itself; any wording that depends on whether the installer is signed.
+
+## Where this stands (2026-12-27)
 
 Built and tested by program: everything above except the phone apps and Google's chooser. The whole system has been played through in containers by a program at the mouse and keyboard, on Debian and Ubuntu desktops, from invitation to disaster recovery (`e2e/`). How to run it is in `docs/OPERATING.md`.
 
@@ -552,7 +585,10 @@ Built and tested by program: everything above except the phone apps and Google's
 **Not yet proven, because it needs real equipment**
 
 - iCloud for Windows with a real library (the test above).
-- Microsoft's own verdict on the installer. A real Windows 11 was used from the invitation page in Edge to removing the app (2026-12-27, in an emulator without internet). There SmartScreen said that it could not be reached. With internet it says "Windows protected your PC", and Smart App Control, where it is switched on, refuses the program.
+- Microsoft's own verdict on the installer. A real Windows 11 was used from the invitation page in Edge to removing the app (2026-12-27, in an emulator without internet). There SmartScreen said that it could not be reached. With internet it says "Windows protected your PC", and Smart App Control, where it is switched on, refuses the program. By Microsoft's description, a code-signing certificate would end that refusal and put the owner's name in the warning; the warning itself most likely stays for a program that only a family installs. Nothing was tried with a real certificate.
+- The slow start seen on a slow Windows computer. The app now says "Starting…" at once and logs where the time goes; it has not been tried on that computer again.
+- What Edge, Chrome and Firefox each say about this installer. The invitation page's pictures follow what those browsers are described as showing.
+- That the "Family archive" picture is on the desktop, under that name, when the desktop is kept in OneDrive. Under Wine it is.
 - Copying from a phone by cable. The copying itself is tested; talking to a real phone is not.
 - Previews of papers were tested with files made by LibreOffice, not by Microsoft Office. A file held open was tested under Wine, not with a real Outlook.
 - Google exports as Google makes them today. Tested with archives built to the same pattern.
@@ -562,6 +598,7 @@ Built and tested by program: everything above except the phone apps and Google's
 
 **For the owner to decide**
 
-- Whether to buy a code-signing certificate. Without one, Windows warns on every installation and refuses where Smart App Control is on.
+- Whether to buy a code-signing certificate. Without one, Windows warns on every installation and refuses where Smart App Control is on. With one, the refusal goes and the warning most likely stays, with the owner's name in it. What one person can get is in `docs/OPERATING.md`.
+- Reminders reach relatives on the device only. The brief asks for email too; the server knows no relative's address, and collecting one would be a new question in the first run. Until then the organiser's daily email says who is stuck.
 - Which mail account the server sends from.
 - Whether Google's chooser is wanted at all. It needs a Google project in the owner's name.

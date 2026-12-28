@@ -10,7 +10,7 @@ use reliquary_client::hub::Hub;
 use reliquary_client::net;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -28,15 +28,31 @@ type Eng = Arc<Hub>;
 /// What relatives call it, everywhere they meet it.
 const NAME: &str = "Family archive";
 
+/// In the title bar until the page is there: the window itself may stay white
+/// for a while on a slow computer, and this says that something is happening.
+const STARTING: &str = "Family archive · Starting…";
+
 /// Started by the computer, not by a person: stay by the clock.
 const QUIET: &str = "--quiet";
+
+/// When this program began. On a slow computer a relative waited most of a
+/// minute for the window; these lines in the log say where that time goes.
+static BEGAN: OnceLock<Instant> = OnceLock::new();
+fn mark(what: &str) {
+    reliquary_client::log(&format!("start: {what} ({} ms)", BEGAN.get_or_init(Instant::now).elapsed().as_millis()));
+}
 
 // ---------------------------------------------------------------- what the window may ask
 
 #[tauri::command]
 async fn call(e: State<'_, Eng>, what: String, args: Value) -> Result<Value, String> {
+    static FIRST: AtomicBool = AtomicBool::new(true);
     let e = e.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || e.call(&what, args)).await.map_err(|_| "Something went wrong.".to_string())?
+    let r = tauri::async_runtime::spawn_blocking(move || e.call(&what, args)).await.map_err(|_| "Something went wrong.".to_string());
+    if FIRST.swap(false, Relaxed) {
+        mark("first answer to the window");
+    }
+    r?
 }
 
 #[tauri::command]
@@ -111,6 +127,7 @@ async fn open_page(app: AppHandle, which: String) -> Result<(), String> {
 async fn hide_window(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
+        let _ = app.emit("hidden", ());
     }
 }
 
@@ -132,7 +149,7 @@ fn show(app: &AppHandle) {
         let _ = app.emit("shown", ());
         return;
     }
-    let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title(NAME).min_inner_size(360.0, 480.0);
+    let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).title(STARTING).min_inner_size(360.0, 480.0);
     b = match app.primary_monitor().ok().flatten() {
         Some(m) => {
             let (a, s) = (m.work_area(), m.scale_factor());
@@ -145,12 +162,19 @@ fn show(app: &AppHandle) {
     // browser may still take the foreground back
     let fresh = AtomicBool::new(true);
     b = b.on_page_load(move |w, p| {
-        if p.event() == tauri::webview::PageLoadEvent::Finished && fresh.swap(false, Relaxed) {
-            to_front(&w);
+        if p.event() == tauri::webview::PageLoadEvent::Finished {
+            let _ = w.set_title(NAME);
+            if fresh.swap(false, Relaxed) {
+                mark("page loaded");
+                to_front(&w);
+            }
         }
     });
     match b.build() {
-        Ok(w) => to_front(&w),
+        Ok(w) => {
+            mark("window made");
+            to_front(&w)
+        }
         Err(e) => eprintln!("window: {e}"),
     }
 }
@@ -261,7 +285,9 @@ fn keep_tray(app: AppHandle, e: Eng, t: Tray) {
                     last = now;
                 }
             }
-            if let Some(n) = e.take_notice(false) {
+            // not while the person is looking at the window: what waits is on it
+            let front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+            if let Some(n) = e.take_notice(front) {
                 *app.state::<LastNotice>().0.lock().unwrap() = Some((Instant::now(), json!({"who": n.who, "about": n.about})));
                 tell(&app, &n.text);
             }
@@ -418,6 +444,7 @@ fn move_in() {
 }
 
 fn main() {
+    BEGAN.get_or_init(Instant::now);
     #[cfg(target_os = "linux")]
     move_in();
     // for the installer's own test: say which invitation was found, and stop
@@ -461,6 +488,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![call, pick_folder, open_item, open_page, hide_window, notice])
         .setup(move |app| {
             let e: Eng = Arc::new(Hub::start(&data_dir(), Places::real(), Tuning::default())?);
+            mark("engine ready");
             app.manage(e.clone());
             let h = app.handle().clone();
             let hh = h.clone();
@@ -504,11 +532,13 @@ fn main() {
                 // before anyone has joined there is nothing that keeps working
                 if !w.app_handle().state::<Eng>().is_joined() {
                     let _ = w.hide();
+                    let _ = w.app_handle().emit("hidden", ());
                 } else if !told.swap(true, Relaxed) && !note.exists() {
                     let _ = std::fs::write(note, "");
                     let _ = w.app_handle().emit("closing", ());
                 } else {
                     let _ = w.hide();
+                    let _ = w.app_handle().emit("hidden", ());
                 }
             }
         })

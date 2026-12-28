@@ -16,6 +16,7 @@ cargo build && node app/tests/ui.mjs wide       # the real window, engine and se
 cargo build -p reliquary-app && xvfb-run -a dbus-run-session node app/tests/app.mjs     # the desktop app itself
 xvfb-run -a bash app/tests/installer.sh         # Windows installer under Wine; build it first
 xvfb-run -a dbus-run-session bash app/tests/update.sh          # self-update, genuine and forged; slow
+bash app/tests/signing.sh                       # the release script signs the Windows installer, with a throwaway certificate; slow, needs osslsigncode
 
 cargo check -p reliquary-client --target x86_64-pc-windows-gnu # most relatives use Windows: check it after touching platform code
 RELIQUARY_WINE=1 xvfb-run -a node app/tests/ui.mjs wide        # the Windows engine through the whole window test
@@ -53,11 +54,13 @@ Each has a test; do not weaken one to make a change fit.
 - A computer that joins as someone who already has things gets nothing until the organiser confirms it.
 - Updates are installed only if signed with the key the app was built with.
 
-Words shown to relatives are plain and kind, say whether anything is lost, and promise no more than is true. The two sharing levels are not encryption, and the app must never suggest that they are.
+Words shown to relatives are plain and kind, say whether anything is lost, and promise no more than is true. Relatives read "add" and "look after", never "watch" (`ui.mjs` checks the window for it); text for the organiser keeps "watched". The two sharing levels are not encryption, and the app must never suggest that they are.
 
 ## Not built, on purpose
 
-Phone apps (store fees), Google's photo chooser (needs the owner's own Google project), browsing what others shared, encryption against the organiser. Windows code signing is undecided.
+Phone apps (store fees), Google's photo chooser (needs the owner's own Google project), browsing what others shared, encryption against the organiser.
+
+Windows code signing: the release script signs when it is given a command (`RELIQUARY_SIGN_COMMAND`, tested by `app/tests/signing.sh` with a certificate it makes itself). No certificate has been bought and nothing was tried with a real one; buying one is the owner's decision. Nothing a relative sees may depend on whether the installer is signed.
 
 ## History
 

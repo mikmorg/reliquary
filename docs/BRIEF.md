@@ -91,6 +91,8 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 
 - On 2026-12-26 the owner agreed to the redrawn screens and asked for it to be "complete end to end with docker instances on our vm and well tested with a linux client, including GUI automation". The changes from the usability review were built, and `e2e/` plays the whole system through in containers.
 
+- On 2026-12-27 the owner said "make all of your recommended improvements"; the eleven are listed in `docs/CLIENT.md`, under "After the first relative tried it".
+
 ## Still open
 
 - **A second organiser.** Today only the owner can confirm computers and answer requests. The owner wants this kept open and addressed later.

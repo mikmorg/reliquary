@@ -15,6 +15,8 @@ w wine "$tmp/Family archive setup ($code at photos.example.org) (1).exe" /S
 local_=$(echo "$tmp"/w/drive_c/users/*/AppData/Local | tr ' ' '\n' | grep -v Public)
 app="$local_/Family archive/reliquary-app.exe"
 for f in reliquary-app.exe WebView2Loader.dll uninstall.exe invite.txt; do [ -f "$local_/Family archive/$f" ] || { echo "FAILED: $f was not installed"; exit 1; }; done
+# the closing message tells people to double-click this, by this name
+ls "$tmp"/w/drive_c/users/*/Desktop/"Family archive.lnk" >/dev/null 2>&1 || { echo "FAILED: no \"Family archive\" on the desktop; there is: $(ls "$tmp"/w/drive_c/users/*/Desktop/ 2>/dev/null | tr '\n' ' ')"; exit 1; }
 w wine64 "$app" --show-invitation
 said=$(cat "$(find "$tmp/w/drive_c" -name reliquary-invitation.txt | head -1)")
 [ "$said" = "Some((\"https://photos.example.org\", \"$code\"))" ] || { echo "FAILED: the app read $said"; exit 1; }

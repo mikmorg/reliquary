@@ -21,6 +21,14 @@ alias reliquary='docker exec -it reliquary reliquary'
 
 Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. Restart the server after changing settings.
 
+**`contact`: how relatives reach you when they are stuck.** One line, for example:
+
+```toml
+contact = "Call Mike on 01632 960123"
+```
+
+It is shown, after the word "Stuck?", on each relative's invitation page and in the app: in Help, on the steps for phone photos, while a new computer waits for your confirmation, and when the app can no longer connect. It is never shown on the front page or to anyone without an invitation, so a phone number there is seen only by people you invited. Leave it empty and none of this appears. It reaches the pages when the server is restarted, and each app the next time it is in touch.
+
 **Reverse proxy.** Forward the public address to `127.0.0.1:8460` over HTTPS. For nginx:
 
 ```nginx
@@ -66,7 +74,27 @@ This makes the Windows installer and the Linux AppImage and prints the command t
 - **What a relative's Linux needs:** an ordinary desktop. It was tested on Debian 13 and Ubuntu 24.04. A very bare system may lack `libgpg-error0` or `libgles2`. The app shows itself by the clock where the desktop has such a place; it can always be opened from the menu.
 - **To update everyone:** run the script with a higher version number and copy the result. Apps look every six hours and install when their window is closed.
 
-**The Windows warning.** The installer is not signed with a certificate Windows knows. Most computers show "Windows protected your PC"; the person clicks *More info*, then *Run anyway*. A Windows 11 computer with Smart App Control switched on refuses it outright. A code-signing certificate solves both. Without one, plan to be there, or on the phone, for the installation.
+**The Windows warning.** The installer is not signed with a certificate Windows knows. The browser may warn about the download, and most computers then show "Windows protected your PC"; the person clicks *More info*, then *Run anyway*. The invitation page shows pictures of both. A Windows 11 computer with Smart App Control switched on refuses the program outright, and offers no way round.
+
+*What a certificate would change.* By Microsoft's own description (read on 2026-12-27), a code-signing certificate ends the refusal by Smart App Control and makes Windows name you as the publisher. It does not end "Windows protected your PC" or the browser's warning: those stay until many people have installed the same program, which a family never is. So with or without a certificate, plan to be there, or on the phone, for the installation. The invitation page says the same things either way.
+
+*How to sign.* No certificate has been bought, and nothing here has been tried with a real one. What is built and tested is the part around it: the release script signs every Windows file when it is given a command to sign with.
+
+```bash
+RELIQUARY_SIGN_COMMAND="$HOME/.config/reliquary-release/sign-windows %1" scripts/release.sh 0.2.0
+```
+
+- Start from `scripts/sign-windows.example.sh`: copy it out of the repository, fill in what your certificate needs, and keep any PIN or password in that copy, never in the variable. The command is run nine times for each build (the program, its helpers, the uninstaller, the installer) and must sign the file it is given in place.
+- Every signature needs a timestamp. Without one, the installer stops counting as signed on the day the certificate runs out.
+- Never change a signed file afterwards, and do not sign the installer again by hand: installed apps accept an update only if it is exactly the file the release script made.
+- To check: `osslsigncode verify -in dist/app/Reliquary-setup.exe`, or on Windows the file's Properties, "Digital Signatures". The release script checks too when `osslsigncode` is installed, and stops if the installer came out unsigned.
+- `bash app/tests/signing.sh` tries all of this with a certificate it makes itself and throws away. That proves the script, not what Windows will say.
+
+*What one person can get*, as read on the sellers' pages on 2026-12-27. Prices and conditions change; check before buying. Sellers no longer hand out a certificate as a file: the key stays on a token they send you, or with them.
+
+- Microsoft Artifact Signing: for individuals only in the United States and Canada. A monthly fee, and no hardware.
+- A certificate for an individual from a certificate authority, with the key on a token or in their cloud (SSL.com and Certum offer these).
+- The more expensive "EV" kind buys nothing extra for this.
 
 ## 3. Everyday
 
@@ -78,7 +106,7 @@ This makes the Windows installer and the Linux AppImage and prints the command t
 | Decide | `reliquary yes 3` or `reliquary no 3 "reason"` |
 | Someone else shares that computer | `reliquary invite "José"` as usual. They open it on the shared computer, and the app asks. |
 | Bring back a removal | `reliquary undo 3` (within 30 days) |
-| See how everyone is doing | `reliquary status` |
+| See how everyone is doing | `reliquary status`. For each computer: when it was last in touch, how many items are safe, and how many are waiting for their OK, held back or unreadable. Where items are waiting it also says since when: `40 waiting for their OK, the oldest since 12 December`. |
 | Shut a computer out | `reliquary disconnect "Maria" "Old laptop"` |
 | Edit the family-wide skip rules | `reliquary rules` |
 | Copy someone's files out | `reliquary get "Maria" --to /some/folder`, with `--as-of 2026-12-01` or `--folder Pictures` if wanted |
@@ -88,6 +116,11 @@ With Docker, `get` can only write inside the data directory: use `--to /var/lib/
 
 - **Guessing the four words** is not practical: there are ten million million combinations, the server takes at most ten tries a second, and it emails you when somebody makes many wrong ones.
 - **When someone presses "Tell … something is wrong"**, an email arrives within a minute with what they wrote and how their app is doing. It names folders, never files.
+- **The daily email also says who seems stuck**, each at most once in 30 days while it stays true:
+  - `Maria has 40 items waiting for their OK on the computer "Laptop", the oldest for two weeks. They are not in the archive until Maria says yes in the app. A call from you may help.` This comes when someone who has added things before has left new ones waiting for two weeks or more.
+  - `Ana joined 5 days ago and has added nothing yet. A call from you may help.` Where her computer has said so, it adds how many items are waiting there for her OK.
+  - Either line adds when the computer was last in touch, if that is more than two days ago. The app reminds the person too, on their computer, after one week and after three. It knows no email address of theirs, so nobody but you can reach them any other way.
+  - You are told how many items wait and for how long, never their names.
 - **A removal** covers the same folder on all of that person's computers. Copies in their other folders stay, and so does what someone else added.
 - **Confirming a new computer matters.** Whoever opens that invitation gets everything the person ever added. Ask the person themselves, by voice, before you say yes.
 - **A thirtieth of the archive is re-read every day** and compared with its fingerprint. If something is damaged you are told, and the computer it came from sends it again by itself if it still has it.
@@ -103,6 +136,18 @@ sudo e2e/run.py              # --keep leaves it standing, to look around in
 ```
 
 Among other things it does what "Off-site copy" above says: it throws the server's data away, rebuilds it from the copy, and checks that everyone still has everything.
+
+**The other tests**, for whoever changes the code (the commands are in `CLAUDE.md`):
+
+| Test | What it tries |
+|---|---|
+| `cargo test` | The server, the app's engine and whole scenarios between them |
+| `app/tests/ui.mjs` | The window, in a browser, at two widths |
+| `app/tests/app.mjs` | The desktop app itself on Linux |
+| `app/tests/installer.sh` | The Windows installer under Wine, including the "Family archive" picture it leaves on the desktop |
+| `app/tests/update.sh` | That an app updates itself, and refuses an update signed with another key |
+| `app/tests/movein.sh` | The released Linux app, from invitation to menu entry |
+| `app/tests/signing.sh` | That the release script signs the Windows installer when given a command, with a throwaway certificate. Needs `osslsigncode`. |
 
 ## What it does not protect against
 
