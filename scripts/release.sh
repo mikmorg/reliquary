@@ -56,7 +56,7 @@ if [ -n "$sign" ]; then
   winconf="{\"bundle\":{\"createUpdaterArtifacts\":true,\"windows\":{\"signCommand\":$quoted}},\"plugins\":{\"updater\":{\"pubkey\":\"$RELIQUARY_UPDATE_KEY\"}}}"
 fi
 out=${RELIQUARY_OUT:-dist/app}
-if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/latest.json" ]; then
+if [ -d "$out" ] && [ -n "$(ls -A "$out" | grep -Ev '^(latest\.json|.*\.(exe|AppImage|sig))$')" ]; then
   echo "$out has things in it that are not an earlier release. It would be emptied, so nothing was done."; exit 1
 fi
 sed -i "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml
