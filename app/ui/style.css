@@ -114,3 +114,15 @@ html.large .screen, html.large .word { zoom: 1.2; }
 .word.off { visibility: hidden; padding: 0; } .word button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; min-height: 36px; }
 /* room for the message, so it never lies on top of the last button */
 .wordy .screen { padding-bottom: 96px; }
+
+/* what was just made safe, and the one next step the main screen may offer */
+.done { border-radius: 12px; padding: 12px 14px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.strip.pics { gap: 6px; overflow: hidden; } .strip.pics img { width: 72px; height: 54px; flex-shrink: 0; }
+.step { border: 2px solid var(--accent); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.step h3 { margin: 0; font-size: 20px; line-height: 1.25; } .step .link { align-self: center; min-height: 44px; }
+/* a few new items: the picture, and its name underneath */
+.tiles.few { gap: 14px 8px; } .tiles.few.many { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.ft { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .ft p { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; } .ft.off p { color: var(--muted); }
+/* held for a moment after the screen changed: not greyed, or every screen would flicker */
+button[data-held]:disabled, input[data-held]:disabled { opacity: 1; }
+button[aria-busy] { cursor: progress; }

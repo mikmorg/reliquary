@@ -77,7 +77,7 @@ try {
   await press('Back');
   await press('Back to the report');
   await press('Add 3 items');
-  await has('3 items are safe in the family archive');
+  await has('3 items from Pictures are safe in the family archive');
   await shot('done');
   assert.match(admin('status'), /Maria: 3 items safe/);
   // the page is shut in: no outside addresses, no other commands

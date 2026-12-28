@@ -261,7 +261,7 @@ fn keep_tray(app: AppHandle, e: Eng, t: Tray) {
                     last = now;
                 }
             }
-            if let Some(n) = e.take_notice() {
+            if let Some(n) = e.take_notice(false) {
                 *app.state::<LastNotice>().0.lock().unwrap() = Some((Instant::now(), json!({"who": n.who, "about": n.about})));
                 tell(&app, &n.text);
             }

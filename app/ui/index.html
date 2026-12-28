@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Family archive</title>
 <link rel="stylesheet" href="style.css">
+<style>.late{visibility:hidden;animation:late 0s 8s forwards}@keyframes late{to{visibility:visible}}</style>
 </head>
 <body>
-<main id="app" class="screen" aria-live="polite"></main>
+<main id="app" class="screen" aria-live="polite"><div class="grow"></div><h2 class="mid">Starting…</h2><p class="soft mid">Opening the family archive.</p><p class="soft mid late" id="late">Still starting. This can take a minute on a slower computer. Your files are not touched.</p><div class="grow"></div></main>
 <div id="word" class="word off" role="status"></div>
 <script type="module" src="app.js"></script>
 </body>

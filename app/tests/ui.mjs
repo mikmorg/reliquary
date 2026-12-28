@@ -76,11 +76,23 @@ async function computer(name, port) {
 
 let browser;
 const errors = [];
-async function windowOf(port) {
+/** Asks the engine directly, as the window does. */
+const call = (port, what, args = {}) => fetch(`http://127.0.0.1:${port}/call`, { method: 'POST', body: JSON.stringify({ what, args }) }).then((r) => r.json());
+async function until(what, f) {
+  for (let i = 0; i < 400; i++) {
+    const v = await f();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`waited in vain for ${what}`);
+}
+/** `slow` holds every answer of the engine back by that many milliseconds. */
+async function windowOf(port, slow = 0) {
   const page = await browser.newPage({ viewport: wide ? { width: 820, height: 900 } : { width: 390, height: 844 } });
   page.setDefaultTimeout(15000);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/40[04]/.test(m.text())) errors.push(m.text()); });
+  if (slow) await page.route('**/call', async (r) => { await new Promise((x) => setTimeout(x, slow)); await r.continue().catch(() => {}); });
   await page.goto(`http://127.0.0.1:${port}/`);
   const u = {
     page,
@@ -88,6 +100,8 @@ async function windowOf(port) {
     b: (t) => page.getByRole('button', { name: t }).first().click(),
     text: () => page.locator('#app').innerText(),
     has: (t) => page.locator('#app').getByText(t).first().waitFor(),
+    word: (t) => page.locator('#word', { hasText: t }).waitFor(),
+    first: (t) => page.waitForFunction((t) => document.querySelector('.state h3')?.innerText === t, t),
     /** The four numbers of the report, once they are these. */
     async nums(want) {
       for (let i = 0; ; i++) {
@@ -108,7 +122,7 @@ async function windowOf(port) {
 try {
   admin('init', '--url', `http://127.0.0.1:${base}`, '--organiser', 'Mike');
   const toml = path.join(data, 'reliquary.toml');
-  fs.writeFileSync(toml, fs.readFileSync(toml, 'utf8').replace('127.0.0.1:8460"', `127.0.0.1:${base}"`).replace('keep_free_gb = 50', 'keep_free_gb = 0'));
+  fs.writeFileSync(toml, fs.readFileSync(toml, 'utf8').replace('127.0.0.1:8460"', `127.0.0.1:${base}"`).replace('keep_free_gb = 50', 'keep_free_gb = 0').replace('contact = ""', 'contact = "Call Mike on 555 0142"'));
   let server = serve();
   await up(`http://127.0.0.1:${base}/health`);
   browser = await chromium.launch();
@@ -121,7 +135,20 @@ try {
   const papers = ['Tax return 2019.pdf', 'Bank statement.pdf', 'Recipes.docx', 'Family tree.xlsx'];
   for (let i = 0; i < 14; i++) put(path.join(maria, 'Documents', i < 7 ? 'Letters' : 'Bills', `${i} ${papers[i % 4]}`), `paper ${i}`);
 
+  // words are there before any script has run, and stay until the engine answers
+  assert.ok((await (await fetch(`http://127.0.0.1:${base + 1}/`)).text()).includes('<h2 class="mid">Starting…</h2>'));
+  const slow = await windowOf(base + 1, 1500);
+  await slow.h('Starting…');
+  await slow.has('Opening the family archive.');
+  await slow.shot('00-starting');
+  await slow.h('Welcome');
+  await slow.page.close();
+  // relatives read "add" and "look after"
+  assert.ok(!/watch/i.test(fs.readFileSync(path.join(root, 'app/ui/app.js'), 'utf8').replaceAll('p.icloud_watched', '')), 'no "watch" in the words of the window');
+
   const m = await windowOf(base + 1);
+  const status = () => call(base + 1, 'status');
+  const fold = async (name, who = 0) => { const s = await status(); return (s.people ? s.people[who] : s).folders.find((f) => f.name === name); };
   // joining: a slip first, then the link inside a whole message
   await m.h('Welcome');
   await m.page.fill('input[name=link]', 'hello');
@@ -146,14 +173,58 @@ try {
   await m.h('should I show you what it is');
   await m.shot('03-ask');
   await m.b('Yes, ask me first');
-  await m.h('Family archive');
-  await m.page.waitForFunction(() => document.querySelectorAll('.card').length === 2 && document.body.innerText.split('The report is ready').length === 3);
-  await m.has('The report on Pictures is ready.');
-  await m.shot('04-home');
+  // no main screen in between: straight to the report of the smaller folder
+  await m.h('14 items from Documents will be added, for only you and Mike.');
+  await m.has('1 more folder after this one.');
+  await m.has('Only you and Mike will be able to see these. Nothing has been sent yet.');
+  await m.page.getByRole('button', { name: 'Add 14 items' }).getByText('Only for me and Mike').waitFor();
+  await m.shot('04a-first');
+
+  // documents come as a list, with their pointers
+  await m.b('Show the folders inside');
+  await m.page.locator('li', { hasText: 'Letters' }).getByRole('button', { name: 'Look inside' }).click();
+  await m.has('Names that suggest something personal');
+  await m.page.locator('.card', { hasText: 'Names that suggest' }).getByRole('button', { name: 'Open' }).click();
+  await m.page.locator('.frow').first().waitFor();
+  assert.equal(await m.page.locator('.frow').count(), 4);
+  await m.shot('10-list');
+  await m.b('‹ Back');
+  await m.b('Back to the report');
+  // a yes is for what was shown: one of them changes meanwhile, and nothing goes
+  await m.nums('0/14/0/0');
+  fs.rmSync(path.join(maria, 'Documents/Bills/9 Bank statement.pdf'));
+  await until('the change to be noticed', async () => (await fold('Documents')).pending === 13);
+  await m.b('Add 14 items');
+  await m.word('Something changed while you were looking. Here it is again.');
+  await m.h('13 items from Documents will be added');
+  await m.shot('04b-changed');
+  assert.equal((await fold('Documents')).phase, 1, 'nothing was agreed to');
+  put(path.join(maria, 'Documents/Bills/9 Bank statement.pdf'), 'paper 9');
+  await until('it to be back', async () => (await fold('Documents')).pending === 14);
+  await m.b('See why, or change it');
+  await m.b('‹ Back');
+  await m.h('14 items from Documents will be added');
+  // a double click agrees to one folder only, however long the answer takes
+  const held = async (r) => { if (r.request().postData().includes('"accept"')) await new Promise((x) => setTimeout(x, 1500)); await r.continue(); };
+  await m.page.route('**/call', held);
+  const yes = m.page.getByRole('button', { name: 'Add 14 items' });
+  await yes.waitFor();
+  await m.page.waitForFunction(() => !document.querySelector('button.big').disabled);
+  await yes.dblclick();
+  await m.page.locator('button.big[aria-busy]', { hasText: 'One moment…' }).waitFor();
+  await m.h('15 items from Pictures will be added, for the whole family.');
+  // for a moment the new screen takes no press at all
+  assert.equal(await m.page.getByRole('button', { name: 'Add 15 items' }).isDisabled(), true, 'held for a moment');
+  await m.page.getByRole('button', { name: 'Add 15 items' }).click({ force: true });
+  await m.page.unroute('**/call', held);
+  await m.has('You said yes to 14 items from Documents.');
+  await m.has('Stop sending Documents');
+  await m.page.waitForTimeout(1200);
+  assert.equal((await fold('Pictures')).phase, 1, 'the second click agreed to nothing');
+  assert.equal((await fold('Documents')).phase, 2);
+  await m.shot('04c-next');
 
   // the review
-  await m.b('See the report');
-  await m.h('15 items from Pictures will be added, for the whole family.');
   await m.nums('0/15/0/2');
   await m.b('Show the folders inside');
   await m.page.locator('li', { hasText: 'Christmas' }).locator('input').click();
@@ -192,27 +263,24 @@ try {
   await m.b('‹ Back');
   await m.nums('0/15/1/1');
   await m.b('Add 15 items');
-  await m.h('15 items are safe in the family archive');
-  await m.has('They are kept for the whole family');
-  await m.shot('09-done');
-  await m.b('Done');
 
-  // documents come as a list, with their pointers
-  await m.b('See the report');
-  await m.has('Only you and Mike will be able to see these');
-  await m.h('14 items from Documents will be added, for only you and Mike.');
-  await m.b('Show the folders inside');
-  await m.page.locator('li', { hasText: 'Letters' }).getByRole('button', { name: 'Look inside' }).click();
-  await m.has('Names that suggest something personal');
-  await m.page.locator('.card', { hasText: 'Names that suggest' }).getByRole('button', { name: 'Open' }).click();
-  await m.page.locator('.frow').first().waitFor();
-  assert.equal(await m.page.locator('.frow').count(), 4);
-  await m.shot('10-list');
-  await m.b('‹ Back');
-  await m.b('Back to the report');
-  await m.b('Add 14 items');
-  await m.h('14 items are safe in the family archive');
-  await m.b('Done');
+  // the main screen: what was made safe is said and shown, with nothing to press
+  await m.h('Our family archive');
+  await m.has('15 items from Pictures are safe in the family archive');
+  await m.has('They are kept for the whole family');
+  await m.has('14 items from Documents are safe in the family archive');
+  await m.has('Only you and Mike can see them');
+  await m.page.waitForFunction(() => [...document.querySelectorAll('.done .strip img')].some((i) => i.naturalWidth > 0));
+  await m.has('Bank statement.pdf and 11 more.');
+  await m.shot('09-done');
+  // and the phone is the next step, once
+  await m.has('Next: the photos on your phone');
+  await m.shot('09a-phone');
+  await m.b('Not now');
+  await m.word('Whenever you like');
+  await m.page.locator('.step').waitFor({ state: 'hidden' });
+  assert.equal(await m.page.locator('.card').count(), 2);
+  await m.shot('04-home');
 
   // papers of every kind: headings by folder, finding by name, and a look inside
   const sample = (n) => fs.readFileSync(path.join(root, 'crates/client/tests/samples', n));
@@ -269,8 +337,7 @@ try {
   await m.page.locator('.card', { hasText: 'Not in a folder' }).waitFor({ state: 'hidden' });
   await m.b('Back to the report');
   await m.b('Add 7 items');
-  await m.h('7 items are safe in the family archive');
-  await m.b('Done');
+  await m.has('7 items from Documents are safe in the family archive');
 
   // something new waits; something lost is pointed out and comes back
   put(path.join(maria, 'Pictures/new one.png'), png(70));
@@ -321,6 +388,10 @@ try {
   await m.b('Help');
   await m.page.locator('summary', { hasText: 'If you want to stop' }).click();
   await m.has('You can then remove the app like any other program');
+  await m.has('Choose "More" and then "Stop looking after this folder" for each folder.');
+  await m.has('Call Mike on 555 0142');
+  await m.page.locator('summary', { hasText: 'Who can see my things?' }).click();
+  await m.has('Mike can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.');
   await m.shot('17a-help');
   await m.page.locator('#large').click();
   await m.page.waitForFunction(() => document.documentElement.classList.contains('large'));
@@ -332,6 +403,24 @@ try {
   await m.b('Send to Mike');
   await m.h('Mike has been told');
   await m.b('Done');
+
+  // closing the window: where to find the app again, by what is really there
+  await m.h('Our family archive');
+  await m.page.evaluate(() => window.closing());
+  await m.h('It keeps working in the background');
+  await m.has('To open it again, click its picture near the clock.');
+  await m.shot('17h-closing');
+  await m.b('All right');
+  await m.h('Our family archive');
+  put(path.join(maria, 'Desktop/Family archive.lnk'), 'a shortcut');
+  await until('the icon on the desktop to be seen', async () => (await status()).desktop_icon);
+  await m.page.waitForTimeout(700);
+  await m.page.evaluate(() => window.closing());
+  await m.has('To open it again, double-click Family archive on your desktop.');
+  await m.has('Its small picture near the clock opens it too.');
+  await m.shot('17i-closing');
+  await m.b('All right');
+  await m.h('Our family archive');
 
   // photos from a phone: the iCloud way and the cable
   await m.b('Photos from your phone');
@@ -366,42 +455,122 @@ try {
   await m.shot('17e-lost');
   m.page.once('dialog', (d) => d.accept(local(path.join(maria, 'My papers'))));
   await m.b('Show me where it is now');
-  await m.page.locator('#word', { hasText: 'Found it. My papers is being watched again.' }).waitFor();
+  await m.word('Found it. My papers is being looked after again.');
   await m.page.waitForFunction(() => !document.body.innerText.includes("Can't find"));
 
   // adding without asking is a decision, not a stray click
   await m.b('More about My papers');
   await m.b('Change');
   await m.has('without asking you first');
+  await m.has('You can switch back at any time under "More". What has gone in by then can only be taken out by asking Mike.');
   await m.shot('17-more');
   await m.b('Yes, add without asking');
   await m.has('New files here are added without asking');
   put(path.join(maria, 'My papers/Letters/by itself.txt'), 'by itself');
-  for (let i = 0; !admin('status').includes('Maria: 3'); i++) { assert.ok(i < 200, admin('status')); await m.page.waitForTimeout(50); }
+  // and it goes by itself
+  for (let i = 0; !admin('status').includes('Maria: 37 items safe'); i++) { assert.ok(i < 400, admin('status')); await m.page.waitForTimeout(50); }
   await m.b('Ask me first from now on');
   await m.has('New files here wait for your OK');
+  put(path.join(maria, 'My papers/Letters/asked again.txt'), 'asked again');
 
   // agreed to while paused: that is not a fault of the connection
   put(path.join(maria, 'Pictures/while paused.png'), Buffer.concat([fs.readFileSync(path.join(root, 'app/src-tauri/icons/icon.png')), Buffer.from('paused')]));
-  await m.has('2 waiting for your OK');
+  await m.first('3 new items are waiting for your OK.');
+  await m.b('Pause for an hour');
+  // a few new things are shown themselves, not counted in a report
+  await m.b('Look at them');
+  await m.h('2 new items in Pictures');
+  await m.has('1 more in My papers after this.');
+  await m.has('Sending is paused. What you add now is sent when the pause is over.');
+  await m.page.waitForFunction(() => [...document.querySelectorAll('.ft img')].filter((i) => i.naturalWidth > 0).length === 2);
+  await m.page.locator('.ft input').first().click();
+  await m.page.getByRole('button', { name: 'Add this one' }).waitFor();
+  await m.page.locator('.ft.off').getByText('Held back').waitFor();
+  await m.shot('21-few-held');
+  await m.page.locator('.ft input').first().click();
+  await m.page.getByRole('button', { name: 'Add these 2' }).waitFor();
+  await m.shot('21-few');
+  // a look at one of them, and back to the same place
+  await m.page.locator('.ft .pic').first().click();
+  await m.page.waitForFunction(() => document.querySelector('.view img')?.naturalWidth > 0);
+  await m.b('‹ Back');
+  await m.h('2 new items in Pictures');
+  await m.b('Add these 2');
+  // one alone is shown large, and the yes before it is still in sight
+  await m.h('1 new item in My papers');
+  await m.has('You said yes to 2 items from Pictures. They will be sent when the pause is over.');
+  await m.has('asked again.txt');
+  await m.page.locator('.view pre', { hasText: 'asked again' }).waitFor();
+  await m.shot('22-few-one');
+  await m.b('Add this one');
+  await m.h('Our family archive');
+  await m.has('Nothing is being sent. 3 items will go when the pause is over.');
+  await m.has('Stop sending My papers');
+  assert.ok(!(await m.page.locator('#app').innerText()).includes("can't be reached"));
+  await m.shot('23-paused');
+  await m.b('Resume now');
+  await m.has('safe in the family archive');
+  await m.first('✓ Everything is safe.');
+
+  // adding without asking is offered once it has been earned: two yeses here, five in the app
+  put(path.join(maria, 'Pictures/one more.png'), png(71));
+  await m.first('1 new item is waiting for your OK.');
+  await m.b('Look at it');
+  await m.h('1 new item in Pictures');
+  await m.page.waitForFunction(() => document.querySelector('.view img')?.naturalWidth > 0);
+  await m.shot('24-few-picture');
+  await m.b('Add this one');
+  await m.has('1 item from Pictures is safe in the family archive');
+  await m.first('✓ Everything is safe.');
+  assert.equal(await m.page.locator('.step').count(), 0, 'no card appears while the screen is looked at');
+  await m.b('Help');
+  await m.b('‹ Back');
+  await m.has('You have said yes to everything new in Pictures 2 times in a row');
+  await m.shot('25-offer');
+  await m.b('Add without asking');
+  await m.has('without asking you first');
+  await m.has('for the whole family');
+  await m.shot('25a-offer-sure');
+  await m.b('No, keep asking me');
+  await m.word('The app keeps asking you first about Pictures.');
+  await m.page.locator('.step').waitFor({ state: 'hidden' });
+  assert.equal((await fold('Pictures')).auto, false);
+
+  // a yes taken back from the note about it: the rest goes on, and the app does not lead back there
+  put(path.join(maria, 'Pictures/second thoughts.png'), png(72));
+  put(path.join(maria, 'My papers/Letters/one.txt'), 'one letter');
+  put(path.join(maria, 'My papers/Letters/two.txt'), 'another letter');
+  await m.first('3 new items are waiting for your OK.');
   await m.b('Pause for an hour');
   await m.b('Look at them');
-  await m.b('Add 2 items');
-  await m.has('Nothing is being sent at the moment. It carries on by itself.');
-  assert.ok(!(await m.page.locator('#app').innerText()).includes("can't be reached"));
-  await m.b('Back to my folders');
+  await m.h('1 new item in Pictures');
+  await m.has('2 more in My papers after this.');
+  await m.b('Add this one');
+  await m.h('2 new items in My papers');
+  assert.equal(await m.page.locator('.frow').count(), 2, 'papers come as a list');
+  await m.shot('26-few-list');
+  await m.b('Stop sending Pictures');
+  await m.has('Stop sending the 1 item from Pictures? What has gone already stays in the archive. The rest waits until you say yes again.');
+  await m.shot('26a-stop');
+  await m.b('Yes, stop Pictures');
+  await m.word('Stopped. What had not gone yet waits for your OK.');
+  await m.h('2 new items in My papers');
+  await m.page.waitForFunction(() => !document.querySelector('#app').innerText.includes('You said yes'));
+  assert.ok(!(await m.text()).includes('more in Pictures'), 'not led back to what was stopped');
+  await m.b('Add these 2');
+  await m.h('Our family archive');
+  await m.has('You said yes to 2 items from My papers. They will be sent when the pause is over.');
   await m.b('Resume now');
-  // the other folder has something as well
-  await m.has('1 new item is waiting for your OK');
+  await m.has('2 items from My papers are safe in the family archive');
+  await m.first('1 new item is waiting for your OK.');
   await m.b('Look at it');
-  await m.b('Add 1 item');
-  await m.h('safe in the family archive');
-  await m.b('Done');
-  await m.page.waitForFunction(() => document.querySelector('.state h3')?.innerText === '✓ Everything is safe.');
+  await m.h('1 new item in Pictures');
+  await m.b('Add this one');
+  await m.first('✓ Everything is safe.');
 
   // a drive that is put off for later: the first line still does not say that
   // everything is safe, and says so again when it goes missing another time
-  const first = (t) => m.page.waitForFunction((t) => document.querySelector('.state h3')?.innerText === t, t);
+  const first = m.first;
   const [here, gone] = [path.join(maria, 'My papers'), path.join(maria, 'unplugged')];
   fs.renameSync(here, gone);
   await first('Can\'t find the folder "My papers".');
@@ -426,15 +595,37 @@ try {
   await m.b('Yes, add José');
   await m.h("Hello, José. You're in.");
   await m.b('Continue');
-  await m.has("Nothing of José's is being watched yet");
-  await m.b('Watch another folder');
-  await m.h('Whose folder will this be?');
-  await m.b("José's");
-  await m.b('Downloads');
-  await m.h('Who should see what is in Downloads?');
-  await m.b('Only José and Mike');
+  await m.has("No folder of José's has been added yet");
+  const downloads = async () => {
+    await m.b('Add another folder');
+    await m.h('Whose folder will this be?');
+    await m.b("José's");
+    await m.b('Downloads');
+    await m.h('Who should see what is in Downloads?');
+    await m.b('Only José and Mike');
+    await m.h('Nothing new to add from Downloads');
+  };
+  await downloads();
+  // put off: the main screen still says that it waits
+  await m.b('‹ Not now');
+  await m.first('José: The report on Downloads is ready.');
+  await m.has('Nothing is sent until you say yes.');
+  await m.shot('17j-notnow');
+  await m.b('See the report');
   await m.h('Nothing new to add from Downloads');
-  await m.b('Keep watching this folder');
+  // left out after all, and added again
+  await m.b('Leave this folder out after all');
+  await m.has('Leave Downloads out? Nothing from it will be sent. You can add it again at any time.');
+  await m.shot('17k-leave');
+  await m.b('No, back to the report');
+  await m.b('Leave this folder out after all');
+  await m.b('Yes, leave it out');
+  await m.word('Downloads was left out. Nothing from it was sent.');
+  await m.has("No folder of José's has been added yet");
+  await downloads();
+  await m.page.getByRole('button', { name: 'Look after this folder' }).getByText('Only for José and Mike').waitFor();
+  await m.b('Look after this folder');
+  await m.word('Downloads is being looked after from now on.');
   await m.page.locator('.card', { hasText: 'Downloads' }).getByText('Only José and Mike').waitFor();
   assert.deepEqual(await m.page.locator('h3.sec').allInnerTexts().then((t) => t.map((x) => x.toLowerCase())), ['maria', 'josé']);
   await m.shot('17g-two');
@@ -462,10 +653,12 @@ try {
   await m.b('Done');
   assert.equal(news('Two of us now'), 'Maria says something is wrong');
 
-  // more, stop watching
+  // more, and no longer looking after a folder
   await m.b('More about My papers');
-  await m.b('Stop watching');
-  await m.page.locator('.acts').getByRole('button', { name: 'Stop watching' }).click();
+  await m.b('Stop looking after this folder');
+  await m.has('Stop looking after My papers? New files in it will no longer be added.');
+  await m.page.locator('.acts').getByRole('button', { name: 'Stop looking after it' }).click();
+  await m.word('Stopped looking after My papers. What is in the archive already stays there.');
   await m.page.waitForFunction(() => !document.body.innerText.includes('My papers') || document.querySelectorAll('.card').length === 2);
 
   // a new computer
