@@ -26,8 +26,18 @@ w wine "$tmp/Family archive setup ($code at photos.example.org) (1).exe" /S
 w wine "$local_/Family archive/uninstall.exe" /S; sleep 4
 [ ! -f "$app" ] || { echo "FAILED: still there after removing"; exit 1; }
 [ "$(cat "$local_/app.reliquary.family/engine/identity.json")" = precious ] || { echo "FAILED: removing the program touched the data"; exit 1; }
-# opened by hand: no pages and no questions, and the program is there
+# opened by hand: no pages and no questions, and the program is there. An entry
+# that an earlier program left in the list of programs must not make this an
+# update, which would leave nothing on the desktop to click.
+desk=$(ls -d "$tmp"/w/drive_c/users/*/Desktop | grep -v Public | head -1)
+rm -f "$desk/Family archive.lnk"
+key='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Family archive'
+was="C:\\users\\$(basename "$(dirname "$desk")")\\AppData\\Local\\Family archive"
+w wine64 reg add "$key" /v UninstallString /d "\"$was\\uninstall.exe\"" /f
+w wine64 reg add "$key" /v InstallLocation /d "\"$was\"" /f
 env -i HOME="$tmp" PATH=/usr/bin:/bin:/usr/lib/wine DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" WINEPREFIX="$tmp/w" WINEDEBUG=-all timeout 60 wine "$tmp/Family archive setup ($code at photos.example.org) (1).exe" >/dev/null 2>&1 &
 for _ in $(seq 40); do [ -f "$local_/Family archive/invite.txt" ] && break; sleep 1; done
 [ -f "$app" ] && [ -f "$local_/Family archive/invite.txt" ] || { echo "FAILED: opened by hand, it waits for somebody to press a button"; exit 1; }
+for _ in $(seq 10); do [ -f "$desk/Family archive.lnk" ] && break; sleep 1; done
+[ -f "$desk/Family archive.lnk" ] || { echo "FAILED: opened by hand over a left-over entry, it put nothing on the desktop"; exit 1; }
 echo "installer: installs with and without a sound, asks nothing, carries the invitation, leaves data alone"

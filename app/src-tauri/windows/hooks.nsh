@@ -22,9 +22,26 @@
       StrCpy $OneClick 1
       ; Over an earlier one it is an update in place. Otherwise the old program
       ; is removed first, in a window that says "Uninstalling".
+      ; An update makes no shortcuts, so it must really be one. An entry left
+      ; behind by a program that is gone is not: taken for an update it would
+      ; leave nothing to click, and taken for an earlier program its missing
+      ; uninstaller would stop everything with an error. It is cleared away.
       ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
+      ReadRegStr $1 SHCTX "${UNINSTKEY}" "InstallLocation"
       ${If} $0 != ""
-        StrCpy $UpdateMode 1
+        ; the place is written down in quotation marks
+        StrCpy $2 $1 1
+        ${If} $2 == '"'
+          StrCpy $1 $1 -1 1
+        ${EndIf}
+        ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+          StrCpy $UpdateMode 1
+        ${ElseIf} $1 != ""
+        ${AndIf} ${FileExists} "$1\${MAINBINARYNAME}.exe"
+          StrCpy $UpdateMode 1
+        ${Else}
+          DeleteRegKey SHCTX "${UNINSTKEY}"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
   FunctionEnd
