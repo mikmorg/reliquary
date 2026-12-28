@@ -125,6 +125,9 @@ pub fn invite(data: &Path, name: &str, new_computer: bool) -> Result<String> {
     if !data.join("app/Reliquary-setup.exe").exists() && !data.join("app/Reliquary.AppImage").exists() {
         let _ = write!(s, "\nThe app itself is not on the server yet. Put the installers in {} first (see docs/OPERATING.md).\n", data.join("app").display());
     }
+    if cfg.contact.ends_with('…') {
+        let _ = write!(s, "\nYour \"contact\" line is too long and is shown cut short: {}\nMake it shorter than 120 characters in {}.\n", cfg.contact, Config::path(data).display());
+    }
     if cfg.contact.is_empty() {
         let _ = write!(s, "\nTip: set \"contact\" in {}, so that the invitation page and the app say how to reach you.\n", Config::path(data).display());
     }

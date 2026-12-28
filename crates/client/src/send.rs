@@ -532,7 +532,9 @@ fn made_safe(c: &Connection, id: &str, b: &Value) -> Result<()> {
     index::notice(c, &format!("finished-{id}"), &format!("{} from {} {} safe in the family archive.", items(n as u64), f.name, if n == 1 { "is" } else { "are" }))?;
     let mut done: Vec<Value> = index::get(c, "done")?.unwrap_or_default();
     done.retain(|d| t - d["at"].as_i64().unwrap_or(0) < crate::engine::DONE_DAYS * 86400);
-    let mut short = (b["n"].as_i64().unwrap_or(0) - n).max(0);
+    // what the person held back after the yes did not fall short: they chose it
+    let held: i64 = c.query_row("SELECT COUNT(*) FROM files WHERE folder=?1 AND agreed>=?2 AND held=1", params![id, since], |r| r.get(0))?;
+    let mut short = (b["n"].as_i64().unwrap_or(0) - n - held).max(0);
     if let Some(i) = done.iter().position(|d| d["folder"] == json!(id)) {
         let was = done.remove(i);
         since = since.min(was["since"].as_i64().unwrap_or(since));

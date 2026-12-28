@@ -82,13 +82,20 @@ impl Config {
 }
 
 /// The contact line as it is shown: one line, no control characters, at most
-/// 120 characters, and ending like a sentence.
+/// about 120 characters, and ending like a sentence. A longer one is cut
+/// between words and ends in "…".
 pub fn tidy(t: &str) -> String {
     let words: Vec<String> =
         t.split_whitespace().map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|w| !w.is_empty()).collect();
-    let mut s: String = words.join(" ").chars().take(120).collect();
-    s.truncate(s.trim_end().len());
-    if !s.is_empty() && !s.ends_with(['.', '!', '?']) {
+    let all = words.join(" ");
+    let mut s: String = all.chars().take(120).collect();
+    if s.len() < all.len() {
+        // cut between words, and visibly: half a telephone number looks like a whole one
+        let keep = s.rfind(' ').unwrap_or(s.len());
+        s.truncate(keep);
+        s.push('…');
+    }
+    if !s.is_empty() && !s.ends_with(['.', '!', '?', '…']) {
         s.push('.');
     }
     s
@@ -107,7 +114,7 @@ mod tests {
         assert_eq!(tidy("Call\u{7} Mike!"), "Call Mike!");
         assert_eq!(tidy("Stuck? Why not call?"), "Stuck? Why not call?");
         let long = tidy(&"word ".repeat(100));
-        assert_eq!(long.chars().count(), 120);
-        assert!(long.ends_with("word."), "{long}");
+        assert!(long.chars().count() <= 120 && long.ends_with("word…"), "{long}");
+        assert_eq!(tidy(&format!("{} 01632 960123", "word ".repeat(22).trim())), format!("{} 01632…", "word ".repeat(22).trim()));
     }
 }

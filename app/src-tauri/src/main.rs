@@ -285,8 +285,9 @@ fn keep_tray(app: AppHandle, e: Eng, t: Tray) {
                     last = now;
                 }
             }
-            // not while the person is looking at the window: what waits is on it
-            let front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+            // not while the person is working in the window: what waits is on it. A
+            // window left open under others is not being looked at.
+            let front = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
             if let Some(n) = e.take_notice(front) {
                 *app.state::<LastNotice>().0.lock().unwrap() = Some((Instant::now(), json!({"who": n.who, "about": n.about})));
                 tell(&app, &n.text);

@@ -55,8 +55,12 @@ if [ -n "$sign" ]; then
   quoted=$(RELIQUARY_SIGN_COMMAND="$sign" node -e 'process.stdout.write(JSON.stringify(process.env.RELIQUARY_SIGN_COMMAND))')
   winconf="{\"bundle\":{\"createUpdaterArtifacts\":true,\"windows\":{\"signCommand\":$quoted}},\"plugins\":{\"updater\":{\"pubkey\":\"$RELIQUARY_UPDATE_KEY\"}}}"
 fi
+out=${RELIQUARY_OUT:-dist/app}
+if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/latest.json" ]; then
+  echo "$out has things in it that are not an earlier release. It would be emptied, so nothing was done."; exit 1
+fi
 sed -i "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml
-out=${RELIQUARY_OUT:-dist/app}; rm -rf "$out"; mkdir -p "$out"
+rm -rf "$out"; mkdir -p "$out"
 platforms=()
 
 if [ "$only" != linux ]; then

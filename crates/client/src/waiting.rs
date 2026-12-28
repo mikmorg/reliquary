@@ -43,7 +43,8 @@ pub fn waits(c: &Connection) -> Result<Option<Waits>> {
     let mut w = Waits { reports: vec![], items: 0, item_folders: vec![], oldest_report: None, oldest_item: None, first: String::new() };
     for f in index::folders(c)?.into_iter().filter(|f| f.connected) {
         if f.phase == phase::REPORT {
-            let since: i64 = index::get(c, &format!("ready-{}", f.id))?.unwrap_or(t);
+            // a report made ready by an earlier version has no time of its own
+            let since: i64 = index::get(c, &format!("ready-{}", f.id))?.unwrap_or(if f.scanned > 0 { f.scanned } else { t });
             w.oldest_report = Some(w.oldest_report.map_or(since, |o| o.min(since)));
             reports.push((sizes.get(&f.id).copied().unwrap_or(0), f.id, f.name));
         } else if f.phase == phase::WATCHING && !f.auto {

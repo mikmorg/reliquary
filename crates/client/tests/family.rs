@@ -281,6 +281,24 @@ fn nothing_leaves_before_a_yes_and_the_folder_is_never_touched() {
 }
 
 #[test]
+fn a_folder_left_out_and_added_again_for_fewer_people_is_for_fewer_people() {
+    let h = Home::new();
+    let maria = h.joined("Maria");
+    maria.write("Documents/will.txt", b"for nobody else");
+    let id = maria.add("Documents", "family");
+    assert_eq!(maria.report(&id)["level"], "family");
+    // never agreed to, and left out after all
+    maria.ok("stop", json!({"id": id}));
+    let again = maria.add("Documents", "personal");
+    let r = maria.report(&again);
+    assert_eq!(r["level"], "personal", "{r}");
+    maria.agree(&again);
+    let c = db::open(&h.data).unwrap();
+    let levels: Vec<String> = c.prepare("SELECT DISTINCT level FROM sightings").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(levels, ["personal"]);
+}
+
+#[test]
 fn what_someone_else_added_is_not_sent_again() {
     let h = Home::new();
     let maria = h.joined("Maria");
@@ -1844,7 +1862,8 @@ fn what_was_just_made_safe_is_shown_until_seen() {
     pc.agree(&id);
     let s = pc.wait("both in one", |s| s["done"][0]["n"] == 5);
     assert_eq!((s["done"].as_array().unwrap().len(), s["done"][0]["ids"].as_array().unwrap().len(), &s["done"][0]["more_names"]), (1, 5, &json!(2)));
-    // one of three is held back after the yes: the number is what the archive confirmed
+    // one of three is held back after the yes: the number is what the archive confirmed,
+    // and the one held back is not said to have changed or gone, because it did neither
     for i in 0..3 {
         pc.write(&format!("Album/{i}.jpg"), &photo(20 + i));
     }
@@ -1855,7 +1874,7 @@ fn what_was_just_made_safe_is_shown_until_seen() {
     pc.ok("hold", json!({"id": album, "file": g["items"][0]["id"]}));
     pc.ok("resume", json!({}));
     let s = pc.wait("the album", |s| s["done"][0]["folder"] == json!(album));
-    assert_eq!((&s["done"][0]["n"], &s["done"][0]["short"], s["done"].as_array().unwrap().len()), (&json!(2), &json!(1), 2), "{s}");
+    assert_eq!((&s["done"][0]["n"], &s["done"][0]["short"], s["done"].as_array().unwrap().len()), (&json!(2), &json!(0), 2), "{s}");
     assert_eq!(pc.unshown(&format!("finished-{album}")), [(format!("finished-{album}"), "2 items from Album are safe in the family archive.".to_string())]);
     // papers have no picture to show, so their names are there
     for n in ["Tax return 2020.docx", "letter.docx", "list.txt", "notes.txt"] {

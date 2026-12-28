@@ -314,7 +314,7 @@ function doneBoxes() {
   if (!all.length) return '';
   const more = all.length - 3;
   // seen only in a window that is open
-  if (!S.away && !document.hidden) Object.assign(S.seen, { drawn: true, upto: Math.max(S.seen.upto, ...all.map((x) => x[1].at)) });
+  if (!S.away && !document.hidden) Object.assign(S.seen, { drawn: true, upto: Math.max(S.seen.upto, ...all.slice(0, 3).map((x) => x[1].at)) });
   return all.slice(0, 3).map(([i, d]) => `<div data-w="${i}">${doneBox(d, i)}</div>`).join('') + (more > 0 ? `<p class="soft small">And ${more === 1 ? '1 more folder' : `${more} more folders`}.</p>` : '');
 }
 /** What "add without asking" would mean for this folder, before it is agreed to. */
@@ -1101,9 +1101,11 @@ function render() {
   // a new screen, another folder or a new question: for a moment nothing can
   // be pressed, so that a second click meant for the last one does no harm
   const now = [S.screen, S.a?.id, JSON.stringify(S.sure)].join('|');
+  // drawn first: a screen that cannot be drawn must not count as a new one
+  const html = SCREENS[S.screen]();
   if (now !== S.drawn.key) S.drawn = { key: now, at: performance.now(), focus: null };
   if (key) S.drawn.focus = key;
-  app.innerHTML = SCREENS[S.screen]();
+  app.innerHTML = html;
   audible(app);
   const rest = 1000 - (performance.now() - S.drawn.at);
   clearTimeout(S.heldTimer);
@@ -1269,7 +1271,8 @@ tauri?.event.listen('shown', async () => {
   S.away = false;
   // what is on the main screen has to be seen afresh
   S.seen = { upto: 0, drawn: false, input: false };
-  if (S.screen === 'loading') return;
+  // opened again while it never got going: begin afresh, as the screen says
+  if (S.screen === 'loading') { if (performance.now() > 60000) location.reload(); return; }
   await refresh();
   if (long && !['invite', 'second', 'both', 'tell'].includes(S.screen)) await arrive();
   if (await answerNotice()) return;
@@ -1289,8 +1292,13 @@ if (!tauri) window.closing = () => go('closing');
   // a slow computer may need a while before the engine answers at all
   setTimeout(() => { const l = $('late'); if (l && S.screen === 'loading') l.textContent = 'Still starting. Nothing is lost. If this is still here in a few minutes, close this window and open Family archive again.'; }, 180000);
   for (;;) {
-    try { await refresh(); break; } catch { await new Promise((r) => setTimeout(r, 2000)); }
+    // an engine that does not answer at all is asked again, like one that says no
+    try { await Promise.race([refresh(), new Promise((_, no) => setTimeout(no, 20000))]); break; } catch { await new Promise((r) => setTimeout(r, 2000)); }
   }
-  if (!(await answerNotice())) await arrive();
+  try {
+    if (!(await answerNotice())) await arrive();
+  } catch {
+    if (S.screen === 'loading') go('home');
+  }
   poll();
 })();

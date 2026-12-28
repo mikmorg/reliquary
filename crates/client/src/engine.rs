@@ -1259,7 +1259,7 @@ fn watch(e: &Inner, c: &Connection, path: &Path, name: &str, level: Level, kind:
     let id = old.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     c.execute(
         "INSERT INTO folders(id,name,path,level,auto,kind,dev,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-         ON CONFLICT(id) DO UPDATE SET name=?2,level=CASE WHEN level='family' THEN 'family' ELSE ?4 END,auto=?5,kind=?6,dev=?7,phase=0,stopped=0,connected=1,dirty=1,created=?8",
+         ON CONFLICT(id) DO UPDATE SET name=?2,level=CASE WHEN level='family' AND phase=2 THEN 'family' ELSE ?4 END,auto=?5,kind=?6,dev=?7,phase=0,stopped=0,connected=1,dirty=1,created=?8",
         params![id, name, path.to_string_lossy(), level.as_str(), auto, kind, platform::device(path), now()],
     )?;
     c.execute("DELETE FROM declined WHERE path=?1", [path.to_string_lossy()])?;
