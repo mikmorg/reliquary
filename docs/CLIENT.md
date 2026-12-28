@@ -570,9 +570,11 @@ Eleven improvements were recommended after that, and the owner said "make all of
 
 Also since then: every button is held for one second after a screen changes and a pressed button cannot be pressed twice, so a double click never agrees to two things; and when something stands in the way of sending (a pause, the battery, no connection, a full archive, a computer not yet confirmed), the report says so above its button, and when the yes will take effect.
 
+**Tried again on Windows 11 (2026-12-28, the same emulator, without internet).** Seen there: the invitation page in Edge with Edge's own steps, the blue box's "Run" without "More info" as the page allows for, and "Stuck? Call Mike on …"; an install with nothing to answer; "Starting…" in the title bar and the window at once; the first report straight after the first-run question; a yes refused and the report shown again after a picture was deleted meanwhile; "13 items from Pictures are safe in the family archive" with its strip of pictures; the phone card; the contact line in Help; and the closing message naming the picture on the desktop, from which the app was then opened. One fault was found and mended: an entry left in Windows' list of programs by an earlier install made the installer put nothing on the desktop or in the menu. Not seen there: the few-items screen, the reminders, the offer to add without asking, two people.
+
 **Left out on purpose:** one button for several folders; agreeing from the main screen or from a notice; a third reminder; emails to relatives; offering "add without asking" a second time, or switching it on by itself; any wording that depends on whether the installer is signed.
 
-## Where this stands (2026-12-27)
+## Where this stands (2026-12-28)
 
 Built and tested by program: everything above except the phone apps and Google's chooser. The whole system has been played through in containers by a program at the mouse and keyboard, on Debian and Ubuntu desktops, from invitation to disaster recovery (`e2e/`). How to run it is in `docs/OPERATING.md`.
 
@@ -586,9 +588,9 @@ Built and tested by program: everything above except the phone apps and Google's
 
 - iCloud for Windows with a real library (the test above).
 - Microsoft's own verdict on the installer. A real Windows 11 was used from the invitation page in Edge to removing the app (2026-12-27, in an emulator without internet). There SmartScreen said that it could not be reached. With internet it says "Windows protected your PC", and Smart App Control, where it is switched on, refuses the program. By Microsoft's description, a code-signing certificate would end that refusal and put the owner's name in the warning; the warning itself most likely stays for a program that only a family installs. Nothing was tried with a real certificate.
-- The slow start seen on a slow Windows computer. The app now says "Starting…" at once and logs where the time goes; it has not been tried on that computer again.
-- What Edge, Chrome and Firefox each say about this installer. The invitation page's pictures follow what those browsers are described as showing.
-- That the "Family archive" picture is on the desktop, under that name, when the desktop is kept in OneDrive. Under Wine it is.
+- The slow start seen on a slow Windows computer. The app now says "Starting…" at once (seen on Windows 11 on 2026-12-28) and logs where the time goes; whether the start itself is shorter was not measured.
+- What Chrome and Firefox say about this installer, and what Edge says with internet. The invitation page's pictures follow what those browsers are described as showing. Edge without internet kept the file without a warning, and the page's steps still fitted.
+- That the "Family archive" picture is on the desktop, under that name, when the desktop is kept in OneDrive. Under Wine and on a plain Windows 11 it is.
 - Copying from a phone by cable. The copying itself is tested; talking to a real phone is not.
 - Previews of papers were tested with files made by LibreOffice, not by Microsoft Office. A file held open was tested under Wine, not with a real Outlook.
 - Google exports as Google makes them today. Tested with archives built to the same pattern.
