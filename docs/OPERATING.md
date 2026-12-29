@@ -1,6 +1,6 @@
 # Running Reliquary
 
-For the organiser. Three parts: the server, the app for relatives, and the few commands you will use afterwards.
+For the organiser. Three parts: the server, the app for relatives, and the few commands you will use afterwards. Doing it for the first time? `docs/DEPLOY.md` is the checklist, in order.
 
 ## 1. The server
 
@@ -19,7 +19,7 @@ alias reliquary='docker exec -it reliquary reliquary'
 
 **Without Docker:** `cargo build --release -p reliquary-server`, then follow the comments in `deploy/reliquary.service`.
 
-Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. Restart the server after changing settings.
+Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. Look there every day until then: help requests from relatives appear nowhere else. Restart the server after changing settings.
 
 **`contact`: how relatives reach you when they are stuck.** One line, for example:
 
@@ -39,6 +39,8 @@ location / {
     proxy_read_timeout 600s;
 }
 ```
+
+For **Nginx Proxy Manager**, which usually runs in a container and cannot reach `127.0.0.1` of the machine, use `deploy/compose.npm.yaml` as well; the settings to click are in `docs/DEPLOY.md`.
 
 Do not put single sign-on in front of it. The computers sign in with their own keys and cannot fill in a login page.
 

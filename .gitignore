@@ -4,3 +4,4 @@ node_modules
 *.key
 *.sqlite*
 app/src-tauri/gen
+deploy/.env

@@ -1,0 +1,14 @@
+# For Nginx Proxy Manager running in a container of its own on this machine:
+#   docker compose -f deploy/compose.yaml -f deploy/compose.npm.yaml up -d
+# It cannot reach 127.0.0.1 of the machine, so both share a Docker network, and
+# the proxy finds the archive there as "reliquary", port 8460. Nothing is opened
+# on the machine itself. NPM_NETWORK is the network the proxy is on; to see it:
+#   docker network ls
+services:
+  reliquary:
+    ports: !reset []
+    networks: [proxy]
+networks:
+  proxy:
+    external: true
+    name: ${NPM_NETWORK:?set NPM_NETWORK to the Docker network of Nginx Proxy Manager}
