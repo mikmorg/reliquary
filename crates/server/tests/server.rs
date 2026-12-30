@@ -371,6 +371,109 @@ fn status_names_what_could_not_be_emailed() {
     assert!(!status().contains("unread"), "{}", status());
 }
 
+/// Nothing listens there, so every email fails at once.
+fn no_post(t: &T) -> App {
+    let mut cfg = Config::load(&t.data).unwrap();
+    cfg.keep_free_gb = 0;
+    cfg.mail = Some(toml::from_str("to='a@example.org'\nfrom='b@example.org'\nhost='127.0.0.1'\nport=1\nsecurity='none'").unwrap());
+    App::open(t.data.clone(), cfg).unwrap()
+}
+
+#[test]
+fn mail_that_fails_does_not_stop_the_daily_work() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    maria.post("/api/v1/help", json!({"words": "It is stuck", "report": ""}));
+    let app = no_post(&t);
+    let c = db::open(&t.data).unwrap();
+    let health = || { let r = t.http.get(format!("{}/health", t.url)).send().unwrap(); (r.status().as_u16(), r.text().unwrap()) };
+    assert!(jobs::tick(&app).is_err());
+    assert_eq!(std::fs::read_dir(t.data.join("catalogue-copies")).unwrap().count(), 1, "the copy is made all the same");
+    assert_eq!(health(), (200, "ok".into()), "a minute's failure is no alarm");
+    assert!(!admin::status(&t.data).unwrap().contains("NEEDS ATTENTION"));
+    // but a request for help that does not get out is
+    c.execute("UPDATE news SET created=created-1000", []).unwrap();
+    let (code, said) = health();
+    assert!(code == 503 && !said.contains("Maria"), "{said}");
+    let s = admin::status(&t.data).unwrap();
+    assert!(s.contains("Not emailed to you: \"Maria says something is wrong\"") && s.contains("The last error when sending email: "), "{s}");
+    // once mail works, it goes, and all is well
+    jobs::tick(&t.app).unwrap();
+    assert_eq!(health().0, 200);
+    assert!(!admin::status(&t.data).unwrap().contains("NEEDS ATTENTION"));
+}
+
+#[test]
+fn a_failing_part_of_the_daily_work_is_tried_again_and_told() {
+    let t = start();
+    let c = db::open(&t.data).unwrap();
+    let mark = |k: &str| db::mark(&c, k).unwrap().map(|v| v.parse::<i64>().unwrap_or(-1));
+    let back = |secs: i64| { c.execute("UPDATE marks SET value=value-?1 WHERE key LIKE 'daily%' AND key NOT LIKE '%error'", [secs]).unwrap(); };
+    let health = || t.http.get(format!("{}/health", t.url)).send().unwrap().status().as_u16();
+    // a file where the folder for the copies should be
+    let copies = t.data.join("catalogue-copies");
+    std::fs::write(&copies, "").unwrap();
+    assert!(jobs::tick(&t.app).is_err());
+    let round = mark("daily");
+    assert!(mark("daily-verify") == round && mark("daily-digest") == round && mark("daily-backup").is_none(), "the others were done");
+    let mail: String = std::fs::read_dir(t.data.join("unsent")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+    assert!(mail.contains("Copying the catalogue did not work: "), "{mail}");
+    // not again within the hour; after it only what failed
+    jobs::tick(&t.app).unwrap();
+    back(3700);
+    let checked = mark("daily-verify");
+    assert!(jobs::tick(&t.app).is_err());
+    assert_eq!(mark("daily-verify"), checked);
+    assert_eq!(health(), 200);
+    // it misses more than a day
+    back(2 * 86400);
+    assert_eq!(health(), 503);
+    let s = admin::status(&t.data).unwrap();
+    assert!(s.contains("NEEDS ATTENTION") && s.contains("Copying the catalogue has never worked. The last error: "), "{s}");
+    std::fs::remove_file(&copies).unwrap();
+    jobs::tick(&t.app).unwrap();
+    assert_eq!(health(), 200);
+    assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 1);
+    // a clock that was wrong does not put it off for ever
+    back(-400 * 86400);
+    jobs::tick(&t.app).unwrap();
+    assert!(mark("daily").unwrap() <= reliquary_server::now());
+}
+
+#[test]
+fn a_computer_quieter_than_usual_is_overdue() {
+    let t = start();
+    let c = db::open(&t.data).unwrap();
+    let now = reliquary_server::now();
+    let today = now / 86400;
+    // days ago on which each was in touch, the last of them first
+    let pc = |name: &str, days: &[i64]| {
+        let (p, _) = t.join(name, "PC", false);
+        p.checkin();
+        let id: i64 = c.query_row("SELECT MAX(id) FROM computers", [], |r| r.get(0)).unwrap();
+        assert_eq!(c.execute("DELETE FROM contacts WHERE computer=?1", [id]).unwrap(), 1, "a contact is noted");
+        for d in days {
+            c.execute("INSERT INTO contacts VALUES(?1,?2)", [id, today - d]).unwrap();
+        }
+        c.execute("UPDATE computers SET last_seen=?2 WHERE id=?1", [id, now - days[0] * 86400 - 60]).unwrap();
+    };
+    pc("Daily", &[4, 5, 6, 7, 21, 22, 23]); // a fortnight away does not count
+    pc("Weekdays", &[4, 7, 8, 9, 10, 11, 14, 15]);
+    pc("Weekly", &[13, 20, 27, 34]);
+    pc("Weekly-gone", &[15, 22, 29, 36]);
+    pc("New", &[6]);
+    pc("New-gone", &[8]);
+    let s = admin::status(&t.data).unwrap();
+    let line = |who: &str| s.split(&format!("\n{who}: ")).nth(1).unwrap().lines().nth(1).unwrap().to_string();
+    assert!(line("Daily").contains("PC: OVERDUE, last in touch 4 days ago, usually every day, "), "{s}");
+    assert!(line("Weekly-gone").contains("OVERDUE, last in touch 15 days ago, usually at least every 7 days"), "{s}");
+    assert!(line("New-gone").contains("OVERDUE, last in touch 8 days ago, 2 waiting"), "{s}");
+    for fine in ["Weekdays", "Weekly", "New"] {
+        assert!(!line(fine).contains("OVERDUE"), "{fine}\n{s}");
+    }
+    assert!(s.contains("3 computers have been quiet longer than usual"), "{s}");
+}
+
 #[test]
 fn status_rules_and_a_full_disk() {
     let t = start();

@@ -134,7 +134,7 @@ pub fn router(app: App) -> Router {
         .route("/join", get(typed))
         .route("/api/v1/invite/{code}", get(invited))
         .route("/api/v1/help", post(help))
-        .route("/health", get(|| async { "ok" }))
+        .route("/health", get(health))
         .route("/join/{code}", get(join_page))
         .route("/get/{code}/{platform}", get(download_app))
         .route("/api/v1/join", post(join))
@@ -454,6 +454,13 @@ fn mine_rev(c: &Connection, person: i64) -> rusqlite::Result<String> {
     )
 }
 
+/// For whatever watches the organiser's services. Anyone can ask, so it does
+/// not say what is wrong.
+async fn health(State(app): State<App>) -> R<Response> {
+    let ok = crate::jobs::troubles(&app.db.lock().unwrap())?.is_empty();
+    Ok(if ok { "ok".into_response() } else { (StatusCode::SERVICE_UNAVAILABLE, "needs attention: run \"reliquary status\" on the server").into_response() })
+}
+
 async fn checkin(State(app): State<App>, h: HeaderMap, Json(s): Json<CheckIn>) -> R<Json<CheckedIn>> {
     let full = app.full(0);
     let c = app.db.lock().unwrap();
@@ -462,6 +469,7 @@ async fn checkin(State(app): State<App>, h: HeaderMap, Json(s): Json<CheckIn>) -
         "UPDATE computers SET last_seen=?2, version=?3, status=?4 WHERE id=?1",
         params![w.computer, now(), s.version, serde_json::to_string(&s)?],
     )?;
+    c.execute("INSERT OR IGNORE INTO contacts VALUES(?1,?2)", params![w.computer, now() / 86400])?;
     let requests = if w.waiting {
         vec![]
     } else {

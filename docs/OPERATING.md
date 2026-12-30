@@ -44,7 +44,7 @@ For **Nginx Proxy Manager**, which usually runs in a container and cannot reach 
 
 Do not put single sign-on in front of it. The computers sign in with their own keys and cannot fill in a login page.
 
-**Is it still running?** The server cannot email you that it is down. Point whatever watches your other services at `https://archive.example.org/health`, which answers `ok`.
+**Is it still running?** The server cannot email you that it is down. Point whatever watches your other services at `https://archive.example.org/health`, which answers `ok`. It answers with an error (503) instead when the server runs but has not done its own work: part of the daily work (checking files, copying the catalogue, looking for silent computers, the summary) has missed a whole day, or an urgent message to you has waited a quarter of an hour for its email. `reliquary status` then says what and why. After the server itself was off for days this can last until the daily work has caught up.
 
 **What is on the disk**
 
@@ -108,7 +108,7 @@ RELIQUARY_SIGN_COMMAND="$HOME/.config/reliquary-release/sign-windows %1" scripts
 | Decide | `reliquary yes 3` or `reliquary no 3 "reason"` |
 | Someone else shares that computer | `reliquary invite "José"` as usual. They open it on the shared computer, and the app asks. |
 | Bring back a removal | `reliquary undo 3` (within 30 days) |
-| See how everyone is doing | `reliquary status`. For each computer: when it was last in touch, how many items are safe, and how many are waiting for their OK, held back or unreadable. Where items are waiting it also says since when: `40 waiting for their OK, the oldest since 12 December`. Until mail is set up, it also names the messages waiting for you in `unsent`. |
+| See how everyone is doing | `reliquary status`. For each computer: when it was last in touch, how many items are safe, and how many are waiting for their OK, held back or unreadable. Where items are waiting it also says since when: `40 waiting for their OK, the oldest since 12 December`. Until mail is set up, it also names the messages waiting for you in `unsent`. `OVERDUE` marks a computer that has been quiet for longer than is usual for it: twice its usual gap, at least three days, or a week while too little is known. `NEEDS ATTENTION` lists work the server could not do. |
 | Shut a computer out | `reliquary disconnect "Maria" "Old laptop"` |
 | Edit the family-wide skip rules | `reliquary rules` |
 | Copy someone's files out | `reliquary get "Maria" --to /some/folder`, with `--as-of 2026-12-01` or `--folder Pictures` if wanted |

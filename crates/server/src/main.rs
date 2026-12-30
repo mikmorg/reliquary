@@ -124,8 +124,10 @@ fn run(cli: Cli) -> Result<String> {
                 }
                 Cmd::Daily => {
                     let app = api::App::open(d.clone(), Config::load(d)?)?;
-                    reliquary_server::jobs::minute(&app)?;
+                    // mail that fails must not keep the rest from being done
+                    let sent = reliquary_server::jobs::minute(&app);
                     reliquary_server::jobs::daily(&app)?;
+                    sent?;
                     Ok("Done.\n".into())
                 }
                 Cmd::Init { .. } | Cmd::Serve => unreachable!(),

@@ -60,7 +60,7 @@ proxy_read_timeout 600s;
 It works without the three lines too. With them, uploads go straight to the archive instead of being written to the proxy's disk first.
 
 - [ ] From a phone with its wifi off: `https://archive.example.org/health` answers `ok`.
-- [ ] Your usual monitoring watches that address.
+- [ ] Your usual monitoring watches that address, and alarms on anything but a 200 answer. This is the only alarm that reaches you without email.
 
 ## 4. Until email is set up: look every day
 

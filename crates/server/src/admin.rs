@@ -352,7 +352,16 @@ pub fn status(data: &Path) -> Result<String> {
     if open > 0 {
         let _ = writeln!(s, "{open} waiting for your decision. See: reliquary todo");
     }
+    let troubles = crate::jobs::troubles(&c)?;
+    if !troubles.is_empty() {
+        s.push_str("\nNEEDS ATTENTION. The server could not do all of its own work:\n");
+        for t in troubles {
+            let _ = writeln!(s, "    {}", t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>());
+        }
+    }
     s.push_str(&unread(data)?);
+    let people_at = s.len();
+    let mut quiet = 0;
     let people: Vec<(i64, String)> =
         c.prepare("SELECT id,name FROM persons ORDER BY name")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     if people.is_empty() {
@@ -364,17 +373,26 @@ pub fn status(data: &Path) -> Result<String> {
         let _ = writeln!(s, "\n{name}: {} safe, {}", items(sn as u64), human_size(ss as u64));
         let mut any = false;
         for row in c
-            .prepare("SELECT name,state,last_seen,version,status FROM computers WHERE person=?1 ORDER BY id")?
-            .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
+            .prepare("SELECT name,state,last_seen,version,status,id FROM computers WHERE person=?1 ORDER BY id")?
+            .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?)))?
         {
             any = true;
-            let (k, state, seen, version, st) = row?;
+            let (k, state, seen, version, st, computer) = row?;
             let v: serde_json::Value = serde_json::from_str(&st).unwrap_or_default();
             let extra = match state.as_str() {
                 "waiting" => "not confirmed yet".to_string(),
                 "disconnected" => "disconnected".to_string(),
                 _ => {
                     let mut e = vec![format!("last in touch {}", ago(seen))];
+                    if let Some(usual) = crate::jobs::overdue(&c, computer, seen, cfg.silent_days)? {
+                        quiet += 1;
+                        e[0].insert_str(0, "OVERDUE, ");
+                        match usual {
+                            Some(1) => e.push("usually every day".into()),
+                            Some(g) => e.push(format!("usually at least every {g} days")),
+                            None => {}
+                        }
+                    }
                     for (key, word) in [("waiting", "waiting for their OK"), ("held_back", "held back"), ("failing", "could not be read")] {
                         if let Some(x) = v[key].as_u64().filter(|x| *x > 0) {
                             let mut w = format!("{} {word}", commas(x));
@@ -394,6 +412,9 @@ pub fn status(data: &Path) -> Result<String> {
             let live: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM invites WHERE person=?1 AND used IS NULL AND expires>?2)", params![id, now()], |r| r.get(0))?;
             let _ = writeln!(s, "    invited, not joined{}", if live { "" } else { "; the invitation has run out" });
         }
+    }
+    if quiet > 0 {
+        s.insert_str(people_at, &format!("\n{quiet} {} longer than usual, marked OVERDUE below.\n", if quiet == 1 { "computer has been quiet" } else { "computers have been quiet" }));
     }
     Ok(s)
 }
