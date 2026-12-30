@@ -33,3 +33,34 @@ pub fn send(data: &Path, cfg: &Config, subject: &str, body: &str) -> Result<()> 
     t.build().send(&msg)?;
     Ok(())
 }
+
+/// What is in `unsent/`, oldest first: when it was written and its first line.
+/// A message counts as unread for as long as its file is there.
+pub fn unsent(data: &Path) -> Result<Vec<(Option<i64>, String)>> {
+    let dir = data.join("unsent");
+    let files = match std::fs::read_dir(&dir) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e).with_context(|| format!("could not look in {}", dir.display())),
+    };
+    let mut paths: Vec<_> = files.map(|f| f.map(|f| f.path())).collect::<std::io::Result<_>>()?;
+    paths.retain(|p| p.extension().is_some_and(|x| x == "txt"));
+    paths.sort();
+    let mut all = vec![];
+    for p in paths {
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+        let at = chrono::NaiveDateTime::parse_from_str(stem.split('.').next().unwrap_or(""), "%Y%m%d-%H%M%S").ok().map(|t| t.and_utc().timestamp());
+        // one that cannot be read is still a message, and must not hide the others
+        let subject = match std::fs::read(&p) {
+            Ok(b) => {
+                let text = String::from_utf8_lossy(&b);
+                let line = text.lines().next().unwrap_or("");
+                line.strip_prefix("Reliquary: ").unwrap_or(line).chars().filter(|c| !c.is_control()).collect()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue, // deleted just now
+            Err(e) => format!("{stem}.txt could not be read: {e}"),
+        };
+        all.push((at, subject));
+    }
+    Ok(all)
+}

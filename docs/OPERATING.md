@@ -19,7 +19,7 @@ alias reliquary='docker exec -it reliquary reliquary'
 
 **Without Docker:** `cargo build --release -p reliquary-server`, then follow the comments in `deploy/reliquary.service`.
 
-Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. Look there every day until then: help requests from relatives appear nowhere else. Restart the server after changing settings.
+Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. `reliquary status` lists them until you delete the files. Run it every day until then: a request for help from a relative appears nowhere else. Restart the server after changing settings.
 
 **`contact`: how relatives reach you when they are stuck.** One line, for example:
 
@@ -108,7 +108,7 @@ RELIQUARY_SIGN_COMMAND="$HOME/.config/reliquary-release/sign-windows %1" scripts
 | Decide | `reliquary yes 3` or `reliquary no 3 "reason"` |
 | Someone else shares that computer | `reliquary invite "José"` as usual. They open it on the shared computer, and the app asks. |
 | Bring back a removal | `reliquary undo 3` (within 30 days) |
-| See how everyone is doing | `reliquary status`. For each computer: when it was last in touch, how many items are safe, and how many are waiting for their OK, held back or unreadable. Where items are waiting it also says since when: `40 waiting for their OK, the oldest since 12 December`. |
+| See how everyone is doing | `reliquary status`. For each computer: when it was last in touch, how many items are safe, and how many are waiting for their OK, held back or unreadable. Where items are waiting it also says since when: `40 waiting for their OK, the oldest since 12 December`. Until mail is set up, it also names the messages waiting for you in `unsent`. |
 | Shut a computer out | `reliquary disconnect "Maria" "Old laptop"` |
 | Edit the family-wide skip rules | `reliquary rules` |
 | Copy someone's files out | `reliquary get "Maria" --to /some/folder`, with `--as-of 2026-12-01` or `--folder Pictures` if wanted |

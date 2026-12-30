@@ -67,12 +67,12 @@ It works without the three lines too. With them, uploads go straight to the arch
 **Nothing reaches you by itself.** Everything the server would have emailed is put in a folder instead. A relative who asks for help is told "Mike has been told", which is only true if you look.
 
 ```bash
-sudo sh -c 'cat /srv/reliquary/unsent/*'     # help requests, new computers, warnings, the daily summary
+reliquary status                             # names every unread message: help requests, new computers, warnings
+sudo sh -c 'cat /srv/reliquary/unsent/*'     # the messages in full
 reliquary todo                               # what needs a yes or no; help requests are NOT in here
-reliquary status
 ```
 
-- [ ] Delete what you have read from `unsent/`. It is not sent again later.
+- [ ] Delete what you have read from `unsent/`. Until you do, `reliquary status` keeps listing it. It is not sent again later.
 - [ ] Set up `[mail]` before inviting anyone you do not talk to most days.
 
 ## 5. A second copy, until the off-site one is decided

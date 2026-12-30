@@ -194,6 +194,11 @@ fn backup(app: &App, c: &rusqlite::Connection) -> Result<()> {
     Ok(())
 }
 
+/// Whether this is the subject of a daily summary, as `digest` writes it.
+pub fn is_summary(subject: &str) -> bool {
+    subject.split_once(' ').is_some_and(|(n, rest)| n.parse::<u32>().is_ok() && matches!(rest, "thing to know" | "things to know"))
+}
+
 fn digest(app: &App, c: &rusqlite::Connection) -> Result<()> {
     let rows: Vec<(i64, String)> = c
         .prepare("SELECT id,text FROM news WHERE urgent=0 AND mailed IS NULL ORDER BY id")?

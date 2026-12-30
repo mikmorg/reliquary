@@ -342,6 +342,36 @@ fn the_organiser_can_copy_things_out_as_of_a_day() {
 }
 
 #[test]
+fn status_names_what_could_not_be_emailed() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let status = || admin::status(&t.data).unwrap();
+    assert!(!status().contains("unread"), "{}", status());
+    assert_eq!(maria.post("/api/v1/help", json!({"words": "It is stuck", "report": ""})).status(), 204);
+    jobs::minute(&t.app).unwrap();
+    let s = status();
+    assert!(s.contains("1 unread message for you") && s.contains(": Maria says something is wrong\n") && !s.contains("daily"), "{s}");
+    assert!(s.contains(&reliquary_server::when(reliquary_server::now())[..6]), "with its date: {s}");
+    // weeks of summaries do not push it out of sight, and nothing in a file reaches the terminal raw
+    let dir = t.data.join("unsent");
+    for d in 10..40 {
+        std::fs::write(dir.join(format!("209901{d}-120000.000001.txt")), "Reliquary: 2 things to know\n\n- a").unwrap();
+    }
+    std::fs::write(dir.join("odd.txt"), b"Odd \x1b[31m\xff\n\nbody").unwrap();
+    let s = status();
+    assert!(s.contains("32 unread messages") && s.contains("30 daily summaries") && !s.contains("things to know"), "{s}");
+    assert!(s.contains("Maria says something is wrong") && s.contains("    Odd [31m") && !s.contains('\x1b'), "{s}");
+    // the real summary is recognised, and deleting is what marks as read
+    std::fs::remove_dir_all(&dir).unwrap();
+    let c = rusqlite::Connection::open(t.data.join("catalogue.sqlite")).unwrap();
+    c.execute("INSERT INTO news(key,urgent,text,created) VALUES('x',0,'Something',1)", []).unwrap();
+    jobs::daily(&t.app).unwrap();
+    assert!(status().contains("    1 daily summary\n"), "{}", status());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!status().contains("unread"), "{}", status());
+}
+
+#[test]
 fn status_rules_and_a_full_disk() {
     let t = start();
     assert!(admin::status(&t.data).unwrap().contains("Nobody has been invited"));

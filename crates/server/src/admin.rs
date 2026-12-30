@@ -314,6 +314,26 @@ pub fn undo(data: &Path, id: i64) -> Result<String> {
     Ok(s)
 }
 
+/// Messages that could not be emailed because there are no mail settings. Each
+/// is named, as a request for help is shown nowhere else; only the daily
+/// summaries are counted together, so that they do not bury one.
+fn unread(data: &Path) -> Result<String> {
+    let all = crate::mail::unsent(data)?;
+    if all.is_empty() {
+        return Ok(String::new());
+    }
+    let (daily, single): (Vec<_>, Vec<_>) = all.iter().partition(|(_, subject)| crate::jobs::is_summary(subject));
+    let mut s = format!("\n{} for you, not emailed:\n", if all.len() == 1 { "1 unread message".into() } else { format!("{} unread messages", all.len()) });
+    for (at, subject) in single {
+        let _ = writeln!(s, "    {}{subject}", at.map(|t| format!("{}: ", when(t))).unwrap_or_default());
+    }
+    if !daily.is_empty() {
+        let _ = writeln!(s, "    {}", if daily.len() == 1 { "1 daily summary".into() } else { format!("{} daily summaries", daily.len()) });
+    }
+    s.push_str("Read them in the \"unsent\" folder, then delete them. They are listed here until you do.\n");
+    Ok(s)
+}
+
 pub fn status(data: &Path) -> Result<String> {
     let cfg = Config::load(data)?;
     let c = db::open(data)?;
@@ -332,6 +352,7 @@ pub fn status(data: &Path) -> Result<String> {
     if open > 0 {
         let _ = writeln!(s, "{open} waiting for your decision. See: reliquary todo");
     }
+    s.push_str(&unread(data)?);
     let people: Vec<(i64, String)> =
         c.prepare("SELECT id,name FROM persons ORDER BY name")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
     if people.is_empty() {

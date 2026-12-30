@@ -495,7 +495,7 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 | Replace someone's computer | `reliquary invite "Maria" --new-computer` (works once, expires in a day) |
 | See what is waiting for a decision | `reliquary todo` prints a numbered list |
 | Decide | `reliquary yes 3` or `reliquary no 3 "reason shown to the person"` |
-| See how everyone is doing | `reliquary status`: per computer, last contact, items safe, waiting and failing; free space |
+| See how everyone is doing | `reliquary status`: per computer, last contact, items safe, waiting and failing; free space; messages that could not be emailed |
 | Disconnect a computer | `reliquary disconnect "Maria" "Old laptop"` |
 | Change the family-wide skip rules | `reliquary rules` opens the pattern list in a text editor; computers pick it up at their next contact |
 | Fetch files for someone | `reliquary get "Maria" --as-of 2026-12-01 --to /some/folder` |
