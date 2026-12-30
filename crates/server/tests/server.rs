@@ -474,6 +474,59 @@ fn a_computer_quieter_than_usual_is_overdue() {
     assert!(s.contains("3 computers have been quiet longer than usual"), "{s}");
 }
 
+/// The way out for whoever comes after the organiser: a copy of the archive and
+/// Python, without this program. It fails here when the catalogue changes shape.
+#[test]
+fn a_copy_can_be_read_without_this_program() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let folder = |id: &str, path: &str| {
+        let f = json!({"id": id, "name": "Pictures", "path": path, "level": "personal"});
+        assert!(maria.req("PUT", &format!("/api/v1/folders/{id}")).json(&f).send().unwrap().status().is_success());
+    };
+    folder("c", "C:/Pictures");
+    folder("d", "D:/Pictures");
+    maria.send("c", "2019/Été 100% #1?.jpg", b"first");
+    let c = db::open(&t.data).unwrap();
+    c.execute("UPDATE sightings SET seen_at=seen_at-10", []).unwrap();
+    maria.send("c", "2019/Été 100% #1?.jpg", b"better");
+    maria.send("d", "2019/Été 100% #1?.jpg", b"another");
+    // looked after, stopped, and added again: still one folder
+    folder("c2", "C:/Pictures");
+    maria.send("c2", "new.jpg", b"new");
+    let gone = maria.send("c", "gone.jpg", b"gone");
+    c.execute("UPDATE sightings SET removed=1 WHERE hash=?1", [&gone]).unwrap();
+    let (jose, _) = t.join("José", "PC", false);
+    jose.folder("j", "family");
+    let hurt = jose.send("j", "a.txt", b"whole");
+    jobs::daily(&t.app).unwrap();
+    // only what the guide says to copy
+    let d = tempfile::tempdir().unwrap();
+    let copy = d.path().join("the copy");
+    std::fs::create_dir(&copy).unwrap();
+    for n in ["blobs", "catalogue-copies"] {
+        assert!(std::process::Command::new("cp").arg("-a").arg(t.data.join(n)).arg(&copy).status().unwrap().success());
+    }
+    let rescue = |to: &str| {
+        let r = std::process::Command::new("python3").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/rescue.py")).arg(&copy).arg(d.path().join(to)).output().expect("python3");
+        (r.status.success(), String::from_utf8(r.stdout).unwrap() + &String::from_utf8(r.stderr).unwrap())
+    };
+    let (ok, said) = rescue("out");
+    assert!(ok && said.contains("4 files copied"), "{said}");
+    let read = |p: &str| std::fs::read(d.path().join("out").join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+    assert_eq!(read("Maria/Laptop/Pictures/2019/Été 100% #1?.jpg"), b"better");
+    assert_eq!(read("Maria/Laptop/Pictures (2)/2019/Été 100% #1?.jpg"), b"another");
+    assert_eq!(read("Maria/Laptop/Pictures/new.jpg"), b"new");
+    assert_eq!(read("José/PC/Folder j/a.txt"), b"whole");
+    let at = std::fs::metadata(d.path().join("out/José/PC/Folder j/a.txt")).unwrap().modified().unwrap();
+    assert_eq!(at, std::time::UNIX_EPOCH + std::time::Duration::from_secs(100));
+    // it never adds to what is there, and says what is damaged
+    assert!(rescue("out").1.contains("is not empty"));
+    std::fs::write(copy.join("blobs").join(&hurt[..2]).join(&hurt[2..4]).join(&hurt), "hole").unwrap();
+    let (ok, said) = rescue("again");
+    assert!(!ok && said.contains("3 files copied") && said.contains("José: a.txt (damaged; kept as a.txt.damaged)"), "{said}");
+}
+
 #[test]
 fn status_rules_and_a_full_disk() {
     let t = start();

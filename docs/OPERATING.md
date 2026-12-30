@@ -56,7 +56,9 @@ Do not put single sign-on in front of it. The computers sign in with their own k
 | `rules.txt`, `reliquary.toml` | Skip rules and settings |
 | `app/` | The installers and updates that relatives get |
 
-**Off-site copy.** Copy `blobs/`, `catalogue-copies/`, `rules.txt` and `reliquary.toml`. Leave out `catalogue.sqlite` itself: a copy taken while it is in use may be broken, and that is what the daily copies are for. To restore, put everything back and copy the newest file from `catalogue-copies/` to `catalogue.sqlite`.
+**Off-site copy.** Copy `blobs/`, `catalogue-copies/`, `rules.txt` and `reliquary.toml`. Leave out `catalogue.sqlite` itself: a copy taken while it is in use may be broken, and that is what the daily copies are for. To restore, put everything back and copy the newest file from `catalogue-copies/` to `catalogue.sqlite`. Keep `scripts/rescue.py` beside the copy: with it, anyone can get the files out with Python alone.
+
+**If you no longer can.** Print `docs/SUCCESSION.md`, fill it in by hand and give it to two people you trust.
 
 ## 2. The app
 

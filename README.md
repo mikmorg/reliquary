@@ -5,6 +5,7 @@ Keeps a family's photos, videos and papers safe at home. Relatives install a sma
 - **What it is for, in the owner's words:** `docs/BRIEF.md`
 - **How the app behaves, and why:** `docs/CLIENT.md`
 - **Setting it up and running it:** `docs/OPERATING.md`
+- **If the organiser no longer can:** `docs/SUCCESSION.md`, to print and fill in, and `scripts/rescue.py`, which gets every file out without this program
 
 | Part | Where |
 |---|---|

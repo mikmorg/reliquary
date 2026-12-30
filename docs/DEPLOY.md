@@ -109,4 +109,4 @@ sudo rm -rf $try
 - [ ] Try photos from an iPhone through iCloud for Windows. This has never been tried with a real library.
 - [ ] Then one relative. Watch, and do not help unless asked.
 
-**Before inviting everyone:** email works (`reliquary test-mail`), the off-site copy runs, and the rehearsal was done from it.
+**Before inviting everyone:** email works (`reliquary test-mail`), the off-site copy runs, the rehearsal was done from it, and `docs/SUCCESSION.md` is printed, filled in and with two people.
