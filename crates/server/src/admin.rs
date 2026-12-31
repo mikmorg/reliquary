@@ -8,7 +8,9 @@ use anyhow::{Context, Result, bail};
 use reliquary_common::rules::{DEFAULT_RULES, Rules};
 use reliquary_common::{commas, hash_bytes, human_size, is_safe_rel, items};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
 const DAY: i64 = 86400;
@@ -473,6 +475,48 @@ pub fn rules(data: &Path) -> Result<String> {
 }
 
 /// Copy a person's files out, as they were at the end of a day.
+/// Where each of a person's folders goes when their things are copied out, by
+/// folder id. Another folder of the same name on a computer becomes "name (2)".
+/// The oldest keeps the plain name, so that a second run finds the same places.
+/// A folder that was stopped and added again is still one folder.
+fn places(c: &Connection, person: i64) -> Result<HashMap<String, PathBuf>> {
+    fn own<K: Eq + Hash>(taken: &mut HashMap<K, String>, key: K, name: &str) -> String {
+        if let Some(n) = taken.get(&key) {
+            return n.clone();
+        }
+        let plain = match name.replace(['/', '\\', '\0'], "_").trim_matches('.') {
+            "" => "_".to_string(),
+            n => n.to_string(),
+        };
+        let mut n = plain.clone();
+        for i in 2.. {
+            if !taken.values().any(|t| *t == n) {
+                break;
+            }
+            n = format!("{plain} ({i})");
+        }
+        taken.insert(key, n.clone());
+        n
+    }
+    let mut computers = HashMap::new();
+    for row in c.prepare("SELECT id,name FROM computers WHERE person=?1 ORDER BY id")?.query_map([person], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, name) = row?;
+        own(&mut computers, id, &name);
+    }
+    let mut folders: HashMap<i64, HashMap<(String, String), String>> = HashMap::new();
+    let mut all = HashMap::new();
+    for row in c
+        .prepare("SELECT id,computer,name,path FROM folders WHERE person=?1 ORDER BY created,rowid")?
+        .query_map([person], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?
+    {
+        let (id, computer, name, path) = row?;
+        let Some(k) = computers.get(&computer) else { continue };
+        let f = own(folders.entry(computer).or_default(), (name.clone(), path), &name);
+        all.insert(id, Path::new(k).join(f));
+    }
+    Ok(all)
+}
+
 pub fn get(data: &Path, name: &str, as_of: Option<&str>, to: &Path, folder: Option<&str>) -> Result<String> {
     use chrono::TimeZone;
     let c = db::open(data)?;
@@ -487,23 +531,27 @@ pub fn get(data: &Path, name: &str, as_of: Option<&str>, to: &Path, folder: Opti
     };
     // of each path, the newest version that had arrived by then
     let mut q = c.prepare(
-        "SELECT f.name,k.name,s.path,s.hash,s.mtime FROM sightings s JOIN folders f ON f.id=s.folder JOIN computers k ON k.id=s.computer
+        "SELECT f.id,s.path,s.hash,s.mtime FROM sightings s JOIN folders f ON f.id=s.folder
          WHERE s.person=?1 AND s.removed IS NULL AND s.seen_at<=?2 AND (?3 IS NULL OR f.name=?3 COLLATE NOCASE)
            AND NOT EXISTS(SELECT 1 FROM sightings t WHERE t.computer=s.computer AND t.folder=s.folder AND t.path=s.path AND t.removed IS NULL
                           AND t.seen_at<=?2 AND (t.seen_at>s.seen_at OR (t.seen_at=s.seen_at AND t.id>s.id)))
-         ORDER BY f.name,s.path",
+         ORDER BY f.name,s.path,s.seen_at DESC,s.id DESC",
     )?;
     let rows = q.query_map(params![id, until, folder], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
     })?;
+    let places = places(&c, id)?;
+    let mut seen = HashSet::new();
     let (mut n, mut had, mut lost) = (0u64, 0u64, vec![]);
-    let clean = |s: &str| s.replace(['/', '\\', '\0'], "_").trim_matches('.').to_string();
     for row in rows {
-        let (f, k, path, hash, mtime) = row?;
+        let (f, path, hash, mtime) = row?;
         if !is_safe_rel(&path) {
             continue;
         }
-        let dest = to.join(clean(&k)).join(clean(&f)).join(&path);
+        let dest = to.join(places.get(&f).context("a folder without a computer")?).join(&path);
+        if !seen.insert(dest.clone()) {
+            continue; // the same folder, added again later: the newest version went first
+        }
         if dest.exists() {
             had += 1;
             continue;

@@ -113,7 +113,7 @@ RELIQUARY_SIGN_COMMAND="$HOME/.config/reliquary-release/sign-windows %1" scripts
 | See how everyone is doing | `reliquary status`. For each computer: when it was last in touch, how many items are safe, and how many are waiting for their OK, held back or unreadable. Where items are waiting it also says since when: `40 waiting for their OK, the oldest since 12 December`. Until mail is set up, it also names the messages waiting for you in `unsent`. `OVERDUE` marks a computer that has been quiet for longer than is usual for it: twice its usual gap, at least three days, or a week while too little is known. `NEEDS ATTENTION` lists work the server could not do. |
 | Shut a computer out | `reliquary disconnect "Maria" "Old laptop"` |
 | Edit the family-wide skip rules | `reliquary rules` |
-| Copy someone's files out | `reliquary get "Maria" --to /some/folder`, with `--as-of 2026-12-01` or `--folder Pictures` if wanted |
+| Copy someone's files out | `reliquary get "Maria" --to /some/folder`, with `--as-of 2026-12-01` or `--folder Pictures` if wanted. A second folder of the same name on one computer goes in `Pictures (2)`. |
 | Check every stored file | `reliquary verify` |
 
 With Docker, `get` can only write inside the data directory: use `--to /var/lib/reliquary/out`, find the files in `$RELIQUARY_DIR/out`, and delete that folder afterwards.

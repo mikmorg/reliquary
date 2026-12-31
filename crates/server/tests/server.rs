@@ -474,6 +474,41 @@ fn a_computer_quieter_than_usual_is_overdue() {
     assert!(s.contains("3 computers have been quiet longer than usual"), "{s}");
 }
 
+#[test]
+fn copying_out_keeps_things_of_the_same_name_apart() {
+    let t = start();
+    let c = db::open(&t.data).unwrap();
+    let folder = |p: &Pc, id: &str, path: &str| {
+        let f = json!({"id": id, "name": "Pictures", "path": path, "level": "personal"});
+        assert!(p.req("PUT", &format!("/api/v1/folders/{id}")).json(&f).send().unwrap().status().is_success());
+    };
+    let (old, _) = t.join("Maria", "Laptop", false);
+    // D: first, and with an id that sorts last: the order of adding decides
+    folder(&old, "z", "D:/Pictures");
+    old.send("z", "a.jpg", b"on D");
+    folder(&old, "c", "C:/Pictures");
+    old.send("c", "a.jpg", b"on C");
+    old.send("c", "b.jpg", b"b, first");
+    c.execute("UPDATE sightings SET seen_at=seen_at-10", []).unwrap();
+    // C: stopped and added again, with a newer b.jpg
+    folder(&old, "c2", "C:/Pictures");
+    old.send("c2", "b.jpg", b"b, better");
+    // a new computer that is called the same; the server has numbered it on joining
+    let (new, _) = t.join("Maria", "Laptop", true);
+    admin::yes(&t.data, 1).unwrap();
+    folder(&new, "n", "C:/Pictures");
+    new.send("n", "a.jpg", b"on the new one");
+    let out = t.data.join("out");
+    let get = |to: &std::path::Path, only: Option<&str>| admin::get(&t.data, "Maria", None, to, only).unwrap();
+    let said = get(&out, None);
+    assert_eq!(said, format!("Copied 4 items to {}.\n", out.display()));
+    for (p, what) in [("Laptop/Pictures/a.jpg", "on D"), ("Laptop/Pictures (2)/a.jpg", "on C"), ("Laptop/Pictures (2)/b.jpg", "b, better"), ("Laptop 2/Pictures/a.jpg", "on the new one")] {
+        assert_eq!(std::fs::read_to_string(out.join(p)).unwrap_or_else(|e| panic!("{p}: {e}")), what);
+    }
+    // a second run finds the same places
+    assert!(get(&out, Some("pictures")).contains("4 items already there and left alone."));
+}
+
 /// The way out for whoever comes after the organiser: a copy of the archive and
 /// Python, without this program. It fails here when the catalogue changes shape.
 #[test]
