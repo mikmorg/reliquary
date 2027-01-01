@@ -57,37 +57,11 @@ pub fn saved(path: &Path, rel: &str) -> bool {
     false
 }
 
-const PERSONAL: &[&str] = &[
-    "tax", "bank", "payslip", "passport", "medical", "insurance", "password", "salary", "pension", "mortgage", "divorce", "diary",
-    "statement", "loan", "invoice", "social security", "ssn", "will and testament", "test results", "prescription",
-];
-
-/// A name that suggests something personal. Only ever used to point.
-pub fn personal(rel: &str) -> bool {
-    let l = rel.to_lowercase();
-    PERSONAL.iter().any(|w| {
-        l.match_indices(w).any(|(i, _)| {
-            let letter = |c: Option<char>| c.is_some_and(char::is_alphabetic);
-            let after = &l[i + w.len()..];
-            let end = after.strip_prefix("es").or_else(|| after.strip_prefix('s')).unwrap_or(after);
-            // "tax" but not "syntax" or "taxi"; "banks" and "taxes" do count
-            !letter(l[..i].chars().next_back()) && (!letter(after.chars().next()) || !letter(end.chars().next()))
-        })
-    })
-}
+pub use reliquary_common::names::{personal, private};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn personal_words() {
-        for y in ["Tax return 2019.pdf", "bank/statement.pdf", "taxes.xlsx", "my_passport.jpg", "Passwords.docx"] {
-            assert!(personal(y), "{y}");
-        }
-        for n in ["Taxi ride.jpg", "syntax.txt", "Beach.jpg", "embankment.jpg", "bankside.jpg"] {
-            assert!(!personal(n), "{n}");
-        }
-    }
     #[test]
     fn saved_from_elsewhere() {
         let p = Path::new("/nowhere");

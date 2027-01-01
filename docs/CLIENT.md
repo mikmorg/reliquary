@@ -23,8 +23,9 @@ One app that lets a family member put photos, videos and occasional files into t
 5. **No password.** The invitation link signs the device in once and it stays signed in.
 6. **It says what happened.** "Safe" is said only once the home server confirms it holds the file.
 7. **Nothing is lost by accident.** People ask for removal; they cannot delete.
-8. **It always says who will see it.** Each folder is either for the whole family or only for the person and the organiser. The report repeats which, at the moment of agreeing.
-9. **It looks after itself.** It updates itself and resumes after a restart or a lost connection.
+8. **It is a second copy.** The app says so, and never suggests that originals can now be deleted.
+9. **It always says who will see it.** Each folder is either for the whole family or only for the person and the organiser. The report repeats which, at the moment of agreeing.
+10. **It looks after itself.** It updates itself and resumes after a restart or a lost connection.
 
 ## Who can see it
 
@@ -37,8 +38,9 @@ The owner asked for a choice between sharing with the whole family and sharing o
 - **Where the choice is made:** on each line of the guided-mode findings list, and when a folder is added by hand. It is shown on the folder's line on the Home screen and at the top of every report.
 - **Starting choice (agreed by the owner):** the whole family for collections of photos and videos; only me and the organiser for folders of documents. The person can change it before agreeing.
 - **Changing it later (agreed by the owner):** the person can open something up to the whole family at any time. Taking something back from the family goes to the organiser as a request, like removal, because others may already have seen it.
+- **Looked over before the family sees it (the owner asked for this on 2027-01-01):** what is kept for the whole family is stored and confirmed at once, like everything else, but waits until the organiser has let it through, or the server has on the organiser's behalf. Until then it counts as seen by nobody but the person and the organiser. The organiser may let it through or keep it between the two of them; the app does not tell the person which, so the organiser is reminded to. How: `docs/OPERATING.md`, "Looking over".
 - **The same file from two people:** the level belongs to each person's own record of the file (the sighting), not to the file. If one person keeps a file personal and another shares an identical file with the family, the family sees it through the second person only.
-- **"Already safe" stays discreet:** the report says a file is already held, but names who added it only when that person shared it with the whole family.
+- **"Already safe" stays discreet:** the report says a file is already held, but names who added it only when that person shared it with the whole family and it has been looked over.
 - **Kinds of file:** personal folders will hold more than photos. The organiser's list of accepted kinds is therefore set separately for each level, with the personal level accepting most ordinary files.
 
 ## The report
@@ -269,7 +271,7 @@ The icon has four states and no more:
 
 | State | Meaning | What hovering shows |
 |---|---|---|
-| Plain | Everything is safe | "Everything is safe." or, for a few minutes after something new appears, "Looking at 1 new item. The rest is safe." Before any folder was added: "No folder has been added yet." |
+| Plain | Everything is safe | "Everything you added is safe." or, for a few minutes after something new appears, "Looking at 1 new item. The rest is safe." Before any folder was added: "No folder has been added yet." |
 | Moving | Sending | "Sending 120 of 559" |
 | Dot | Waiting for the person | "6 new items are waiting for your OK" |
 | Warning | Something has been wrong for a while | "Can't reach the family archive. Nothing is lost." |
@@ -422,7 +424,7 @@ This is the moment the archive exists for, and the person may be upset. So: one 
 One screen, three routes, in the order people are likely to need them:
 
 1. **Type a word** from the name, the folder or the year. Results appear while typing, with those missing from this computer first.
-2. **Missing from this computer.** Things in the archive that are no longer where the app found them. A folder that has gone completely is one line. Most of these will have been deleted on purpose, and the screen says so: "If you deleted them on purpose, there is nothing to do."
+2. **Missing from this computer.** Things in the archive that are no longer where the app found them. A folder that has gone completely is one line. Most of these will have been deleted on purpose, and the screen says what follows: "If you deleted them on purpose: the archive may now hold the only copy."
 3. **Open a folder**, arranged by folder, date or kind of file, exactly as in the review. "Get all back" is offered at every level. Folders that are no longer watched are still listed.
 
 There are no ticks here. A tick means "will be added" everywhere else in the app, so this part uses buttons that say "Get back".
@@ -454,7 +456,7 @@ A changed file is kept as a new item and the old one stays (see "Computer: watch
 
 ### A folder that has vanished
 
-Agreed by the owner. If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe in the family archive. If you deleted it on purpose, there is nothing to do." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
+Agreed by the owner. If a whole folder disappears while the drive it was on is still connected, the app says so once: "The whole folder 'Christmas Eve' is no longer on this computer. All 68 items are safe in the family archive. If you deleted it on purpose: the archive may now hold the only copy." Two buttons: "Get it back", "I meant to do that". Single files are never pointed out this way.
 
 ### A new computer
 
@@ -546,7 +548,9 @@ The owner does not need an interface for this ("whatever is easiest"). So there 
 
 **Two people on one computer.** A person who is alone never sees any of this. When an invitation for someone else is opened, the app asks "Does José use this computer too?". From then on each folder stands under a name, and the app asks whose it is when that matters: adding a folder, getting something back, asking for help. There is no password between the two, and the app says why. A folder of one that lies inside a folder of the other stays apart: it is left out of the outer one, also after its owner stops watching it.
 
-**"Everything is safe" is said only when it is so.** A file that has just appeared is left alone for three minutes, in case it is still being written. Until then the app says that it is looking at something new. What the app has itself put back is checked at once.
+**Telling names are asked about first.** The report names the folders inside, and the yes to many items at once is followed by one question if some have names that suggest something private: "Should these go too?", with the names. For a folder kept for the whole family that means tax, bank, medical and the like as well as "private" and "passwords"; for one only the organiser sees, the latter alone. "Leave these out" holds a whole folder back for good, with what comes into it later. Only names are looked at, so this catches forgetfulness, not everything. In a folder that adds without asking nothing is asked.
+
+**"Everything you added is safe" is said only when it is so.** It used to read "Everything is safe", and simulated relatives took it for all they own. So it speaks of what was added, and the line below names what is not in it: held back, skipped, the phone, other folders. What was deleted here but is in the archive still counts, with a note that it is no longer on this computer. A file that has just appeared is left alone for three minutes, in case it is still being written. Until then the app says that it is looking at something new. What the app has itself put back is checked at once.
 
 **When the archive is full**, nothing new goes, and the app says so. Files the archive already holds are still recorded, because that takes no room.
 

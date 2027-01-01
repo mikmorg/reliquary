@@ -56,7 +56,7 @@ const bar = (done, total) => `<div class="track${total ? '' : ' idle'}"><i style
 const org = () => esc(S.st?.organiser || 'the family organiser');
 const two = () => S.all.length > 1;
 const onlyUs = () => `Only ${two() ? esc(S.st.person) : 'me'} and ${org()}`;
-const seen = (l) => (l === 'family' ? 'These will be kept for the whole family.' : `Only ${two() ? esc(S.st.person) : 'you'} and ${org()} will be able to see these.`);
+const seen = (l) => (l === 'family' ? 'These will be kept for the whole family. They are looked over first, before anyone else can see them.' : `Only ${two() ? esc(S.st.person) : 'you'} and ${org()} will be able to see these.`);
 const img = (kind, id, side, who) => `<img alt="" loading="lazy" src="${esc(engine.thumb(kind, id, side, who))}">`;
 /** Who will see it, as the small text of a yes button. */
 const forWhom = (level) => (level === 'family' ? 'For the whole family' : `Only for ${two() ? esc(S.st.person) : 'me'} and ${org()}`);
@@ -161,6 +161,7 @@ const LOAD = {
     const v = await engine.call('findings');
     return { v, pick: v.map((f) => f.level), own: v.map(() => S.who) };
   },
+  private: async (a) => { const d = await engine.call('report', { id: a.id }); return d.ask.length ? d : go('report', { id: a.id, chain: a.chain }); },
   places: () => engine.call('usual_places'),
   which: () => engine.call('phone'),
   level: async (a) => ({ level: await engine.call('suggest', { path: a.path }) }),
@@ -287,6 +288,13 @@ function sentNote() {
     : `<div class="note"><p>You said yes to ${items(s.n)} from ${name}. ${whenItGoes(s.n, st)}</p>${button('link', `Stop sending ${name}`, 'sure', { what: 'stopsent' })}</div>`;
   return home ? `<div data-w="${s.who}">${h}</div>` : h;
 }
+/** The folders a yes takes along, by name: a number alone tells nobody what is in it. */
+function inside(r) {
+  const v = r.subs.filter((c) => c.sel.sub !== '.').map((c) => `<b>${esc(c.title)}</b>`);
+  if (!v.length) return '';
+  const some = v.length > 8 ? [...v.slice(0, 7), `${v.length - 7} more folders`] : v;
+  return `In it: ${some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0]}.`;
+}
 /** What else waits for a yes after this one. */
 function moreLine(id) {
   const now = (S.st.todo || []).find((t) => t.id === id);
@@ -344,6 +352,12 @@ function cards() {
 
 /** One large line that answers "is everything all right?", with the button in
  *  it when there is something to do. The most pressing thing comes first. */
+/** What "everything you added" does not mean, so that nobody takes it for more. */
+function leftOut(all) {
+  const sum = (k) => all.reduce((t, s) => t + s.folders.reduce((u, f) => u + f[k], 0), 0);
+  const v = [sum('held') && `${items(sum('held'))} held back`, sum('skipped') && `${items(sum('skipped'))} skipped by the app`, !all.some((s) => s.phone) && 'the photos on your phone', 'anything outside your folders here'].filter(Boolean);
+  return `<p class="soft small">Not in it: ${v.length > 1 ? `${v.slice(0, -1).join(', ')} and ${v.at(-1)}` : v[0]}.</p>`;
+}
 function headline() {
   const box = (title, text = '', more = '', care = false) => `<div class="state${care ? ' care' : ''}"><h3>${title}</h3>${text ? `<p>${text}</p>` : ''}${more}</div>`;
   const all = S.all;
@@ -397,14 +411,16 @@ function headline() {
     h = box('No folder has been added yet.', 'Choose a folder, or let the app look for photos, videos and papers.', `<div class="row">${button('mini', 'Choose a folder', 'whose', 'places')}${button('mini', 'Look for things for me', 'find')}</div>`);
   } else {
     const sum = (k) => all.reduce((t, s) => t + s.folders.reduce((u, f) => u + f[k], 0), 0);
-    const safe = sum('already');
+    // what was deleted here is still in the archive, and still counts
+    const gone = sum('gone');
+    const safe = sum('already') + gone;
     const but = [sum('unreadable') && `${items(sum('unreadable'))} could not be read`, sum('cloud') && `${items(sum('cloud'))} ${is(sum('cloud'))} still in iCloud or OneDrive`, ...all.flatMap((s) => s.folders.filter((f) => !f.connected).map((f) => `"${esc(f.name)}" is not connected`))].filter(Boolean);
     const when = all[0].checked_at ? ` Last checked ${clock(all[0].checked_at)}.` : '';
     const fresh = sum('fresh');
     // nothing is called safe that has not been looked at yet
     const news = fresh ? ` ${fresh === 1 ? '1 new item has' : `${num(fresh)} new items have`} just been found, and will be looked at in a few minutes.` : '';
     if (!safe) h = fresh ? box('Looking at your files.', news.trim()) : box('Nothing from your folders is in the family archive yet.', `${but.length ? `${but.join(', and ')}. ` : ''}New files are noticed by themselves.${when}`);
-    else h = box(but.length ? '✓ Everything the app can reach is safe.' : fresh ? '✓ Everything the app has looked at is safe.' : '✓ Everything is safe.', `${items(safe)} from your folders ${is(safe)} in the family archive.${news}${but.length ? ` ${but.join(', and ')}.` : ''}${when}`);
+    else h = box(but.length ? '✓ Everything the app can reach is safe.' : fresh ? '✓ Everything the app has looked at is safe.' : '✓ Everything you added is safe.', `${items(safe)} from your folders ${is(safe)} in the family archive.${gone ? ` ${gone === safe ? (gone === 1 ? 'It is' : 'All are') : `${num(gone)} of them ${is(gone)}`} no longer on this computer.` : ''}${news}${but.length ? ` ${but.join(', and ')}.` : ''}${when}`, leftOut(all));
   }
   // what the headline did not say
   const rest = all.map((s, i) => s.banners.filter((b) => !used.has(b.id)).map((b) => at(i, banner(b))).join('')).join('');
@@ -446,7 +462,7 @@ const SCREENS = {
     <div class="note"><p><b>Your things are safe in the family archive.</b> You can close this window. A notice will tell you when you can have them back.</p></div><div class="grow"></div>${stuck()}`,
 
   welcome: () => `<div class="grow"></div><h2>Hello, ${esc(S.st.person)}. You're in.</h2><p>This is where our family keeps its photos, videos and papers safe, at ${org()}'s house.</p>
-    <div class="note"><p><b>You choose who sees each folder:</b> the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it.</p></div><div class="grow"></div>${button('big', 'Continue', 'go', ['start'])}`,
+    <div class="note"><p><b>You choose who sees each folder:</b> the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it.</p><p><b>It is a second copy.</b> Please keep your own as well.</p></div><div class="grow"></div>${button('big', 'Continue', 'go', ['start'])}`,
 
   start: () => `<h2>How would you like to start?</h2><div class="grow"></div>${button('big', 'Look for my photos, videos and documents<small>The app finds them and you say yes or no to each</small>', 'find')}
     ${button('plain', "I'll choose the folders myself", 'byhand')}<div class="grow"></div><p class="soft small">Nothing is sent until you have said yes.</p>`,
@@ -465,7 +481,7 @@ const SCREENS = {
     return `<h2>We found these on your computer</h2><p class="soft">For each one, choose who should see it, or leave it out.</p>
       ${v.map((f, i) => `<div class="found"><div><b>${esc(f.name)}</b>${f.kind === 'google' || f.kind === 'phone' ? '' : ` ${button('link', 'Show me', 'openfile', { found: f.path }, `aria-label="Show me ${esc(f.name)}"`)}`}<div class="soft small">${esc([f.place, f.what, f.years].filter(Boolean).join(' · '))}</div></div>
         ${two() ? seg(i, f, S.all.map((s, k) => [k, `${esc(s.person)}'s`]), own[i], 'owner') : ''}${seg(i, f, [['family', 'The whole family'], ['personal', us(i)], ['no', "Don't add"]], pick[i], 'choose')}</div>`).join('')}
-      ${phone}<p class="soft small">${org()} looks after the archive and can see everything in it, also what is "${onlyUs()}".</p>
+      ${phone}<p class="soft small">${org()} looks after the archive and can see everything in it, also what is "${onlyUs()}". What is for the whole family is looked over before the others can see it.</p>
       ${n ? button('big', `Add ${n} ${n === 1 ? 'collection' : 'collections'}`, 'found') : button('big', 'Add none of these', 'found')}`;
   },
 
@@ -474,11 +490,11 @@ const SCREENS = {
     ${button('plain', 'No, just add them<small>No questions. You get a short summary afterwards.</small>', 'answer', false)}<div class="grow"></div><p class="soft small">You can change this later for each folder.</p>`,
 
   home: () => {
-    let h = `<div><h2>Our family archive</h2><p class="soft small">Kept at ${org()}'s house</p></div>${headline()}${sentNote()}${doneBoxes()}${cards()}`;
+    let h = `<div><h2>Our family archive</h2><p class="soft small">A second copy, kept at ${org()}'s house</p></div>${headline()}${sentNote()}${doneBoxes()}${cards()}`;
     S.all.forEach((st, i) => {
       const w = (x) => `<div data-w="${i}">${x}</div>`;
       for (const v of st.vanished)
-        h += w(`<div class="note"><p><b>The whole folder "${esc(v.name)}" is no longer on this computer.</b> All ${num(v.n)} items are safe in the family archive. If you deleted it on purpose, there is nothing to do.</p>
+        h += w(`<div class="note"><p><b>The whole folder "${esc(v.name)}" is no longer on this computer.</b> All ${num(v.n)} items are safe in the family archive. If you deleted it on purpose: the archive may now hold the only copy.</p>
           <span class="row">${button('mini', 'Get it back', 'vanback', v)}${button('mini', 'I meant to do that', 'vanok', v)}</span></div>`);
       if (st.importing) h += w(`<div class="note"><p><b>${esc(st.importing.what)}.</b> ${st.importing.n ? `${items(st.importing.n)} so far.` : ''}</p></div>`);
       if (st.found) h += w(`<div class="note"><p><b>Found ${st.found === 1 ? '1 more collection' : `${st.found} more collections`} on this computer.</b></p>${button('mini', 'See what it is', 'go', ['findings'])}</div>`);
@@ -496,8 +512,9 @@ const SCREENS = {
 
   help: () => `${back('Back', 'go', ['home'])}<h2>Help</h2>${contact() ? `<div class="note"><p><b>Stuck?</b> ${contact()}</p></div>` : ''}
     <details><summary>How can I tell that my things are safe?</summary><p>The first line of the main screen says so. "Safe" means that the archive at ${org()}'s house has confirmed that it holds them.</p></details>
-    <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it. There is no place yet where the family can look at what is kept for everyone.</p><p>${org()} can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.</p></details>
+    <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it. What is for the whole family is looked over first, in case something private went along. It is safe from the start. There is no place yet where the family can look at it.</p><p>${org()} can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.</p></details>
     <details><summary>I deleted something by mistake. Can I get it back?</summary><p>Yes, if it was safe already. Choose "Get something back" on the main screen. Deleting a file on your computer never removes it from the archive.</p></details>
+    <details><summary>Can I delete things here to make room?</summary><p>Better not, unless you have another copy. The archive is meant as a second copy. Once yours is gone, the one at ${org()}'s house may be the only one.</p></details>
     <details><summary>Does the app change my files?</summary><p>No. It only reads them. It never changes, moves or deletes anything on your computer. When you ask for something back, it is put beside what is there and never over it.</p></details>
     <details><summary>Someone else uses this computer too</summary><p>They can have their own folders here, apart from yours. ${org()} sends them an invitation of their own.</p>${button('mini', 'Use their invitation', 'go', ['invite', { from: 'help' }])}<p></p></details>
     <details><summary>If you want to stop</summary><p>Choose "More" and then "Stop looking after this folder" for each folder. What is in the archive already stays there. To have it removed, ask for that under "Get something back". You can then remove the app like any other program.</p></details>
@@ -569,7 +586,7 @@ const SCREENS = {
     const first = r.phase < 2;
     const whom = r.level === 'family' ? 'for the whole family' : `for ${onlyUs().replace('Only me', 'only you').replace('Only ', 'only ')}`;
     let h = `${back('Not now', 'notnow', id)}${sentNote()}<h2>${r.add ? `${items(r.add)} from ${esc(r.name)} will be added, ${whom}.` : `Nothing new to add from ${esc(r.name)}.`}</h2>${moreLine(id)}
-      <div class="note"><p>${seen(r.level)} ${r.already || r.queued ? 'Nothing new is sent until you say so.' : 'Nothing has been sent yet.'}</p></div><div class="rep">
+      <div class="note"><p>${seen(r.level)} ${r.already || r.queued ? 'Nothing new is sent until you say so.' : 'Nothing has been sent yet.'}</p>${r.add && inside(r) ? `<p>${inside(r)}</p>` : ''}</div><div class="rep">
       <section><div class="num">${num(r.already)}</div><h3>Already safe</h3><p class="d">${r.already ? `These are in the archive already${r.by ? ` (some were added by ${esc(r.by)})` : ''}. They will not be sent again.` : 'Nothing yet.'}</p></section>
       <section class="add"><div class="num">${num(r.add)}</div><h3>Will be added</h3><p class="d">${r.add ? `${size(r.add_bytes)} · ${howLong(r)}, in the background.${r.changed ? ` ${r.changed === r.add ? (r.add === 1 ? 'This is a newer version of a file that is' : 'These are newer versions of files that are') : `${num(r.changed)} of them ${r.changed === 1 ? 'is a newer version of a file that is' : 'are newer versions of files that are'}`} safe already. The earlier ${r.changed === 1 ? 'version is' : 'versions are'} kept too.` : ''}` : 'Nothing is waiting to be sent.'}${r.queued ? ` ${items(r.queued)} on the way now.` : ''}</p>`;
     if (r.add)
@@ -577,7 +594,7 @@ const SCREENS = {
         ? `${finder(id)}<ul>${r.subs.map((c) => `<li><label>${tick('tick', { id, sel: c.sel }, c)}<span>${esc(c.title)}</span></label><span class="c">${num(c.free - c.held)}</span>${button('mini', 'Look inside', 'go', ['inside', { id, sub: c.sel.sub }])}</li>`).join('')}</ul><p class="d">Untick a folder, or look inside, to hold things back.</p>`
         : `<p class="d">${button('link', 'Show the folders inside', 'go', ['report', { id, open: 1 }])}</p>`;
     h += `</section><section class="held"><div class="num">${num(r.held)}</div><h3>Held back by you</h3>`;
-    if (!r.held) h += '<p class="d">Nothing. If there is something you would rather not send, untick it above. It stays on your computer and you can put it back at any time.</p>';
+    if (!r.held) h += `<p class="d">Nothing. If there is something you would rather not send, ${S.a.open ? 'untick it above' : 'choose "Show the folders inside" and untick it'}. It stays on your computer and you can put it back at any time.</p>`;
     else
       h += `<p class="d">These stay on your computer and are not sent. You will not be asked about them again.</p><ul>${r.held_list
         .map((x) =>
@@ -600,6 +617,16 @@ const SCREENS = {
   },
 
   // a few new things: the things themselves, not a report about them
+  private: () => {
+    const { ask, name, level } = S.d;
+    const n = ask.reduce((t, x) => t + x.n, 0);
+    const these = n === 1 ? 'this' : 'these';
+    return `${back('Back to the report', 'go', ['report', { id: S.a.id, chain: S.a.chain }])}<h2>Should ${these} go too?</h2><p>${n === 1 ? 'The name suggests' : 'The names suggest'} something private. ${level === 'family' ? `If you add ${n === 1 ? 'it, it is' : 'them, they are'} kept for <b>the whole family</b>.` : `If you add ${n === 1 ? 'it' : 'them'}, <b>${org()} can see ${n === 1 ? 'it' : 'them'}</b>.`}</p>
+      <div class="rep"><section class="one"><ul>${ask.slice(0, 8).map((x) => `<li><span class="nm">${x.dir ? `The folder "${esc(x.name)}"` : esc(x.name)}</span>${x.dir ? `<span class="c">${items(x.n)}</span>` : ''}</li>`).join('')}</ul>${ask.length > 8 ? `<p class="d">And ${num(ask.length - 8)} more.</p>` : ''}</section></div>
+      <p class="soft small">What you leave out stays on your computer and is not sent. Everything else from ${esc(name)} is added.</p><div class="grow"></div>
+      ${button('big', `Leave ${these} out`, 'withoutprivate', S.a)}${button('plain', `Add ${these} too`, 'withprivate', S.a)}${button('link', 'Choose one by one', 'go', ['report', { id: S.a.id, open: 1, chain: S.a.chain }])}`;
+  },
+
   few: () => {
     const d = S.d;
     const a = S.a;
@@ -718,7 +745,7 @@ const SCREENS = {
   },
 
   bmissing: () => `${back('Get something back', 'go', ['back'])}<h2>Missing from this computer</h2>
-    <p class="soft">These are safe in the family archive but are no longer where the app found them. If you deleted them on purpose, there is nothing to do.</p>${cannot()}
+    <p class="soft">These are safe in the family archive but are no longer where the app found them. If you deleted them on purpose: the archive may now hold the only copy.</p>${cannot()}
     ${S.d.slice(0, 50).map((x) => `<div class="card">${x.whole ? '<span class="fold" aria-hidden="true"></span>' : `<span class="kb">${esc(x.badge || 'FILE')}</span>`}<span class="txt"><b>${esc(x.label)}</b><span class="soft small"> · ${x.whole ? `${items(x.n)} · ` : ''}was in ${esc(x.where)}</span></span>${button('mini', 'Get back', 'pickup', x.pick)}</div>`).join('')}
     ${S.d.length > 50 ? `<p class="soft small">And ${num(S.d.length - 50)} more. Search by name to find a particular one.</p>` : ''}
     ${S.d.length ? `<div class="grow"></div>${button('big', `Get all ${num(S.d.reduce((n, x) => n + x.n, 0))} back`, 'pickall')}` : '<div class="note"><p>Nothing is missing. Everything in the archive is also on this computer.</p></div>'}`,
@@ -815,7 +842,8 @@ function folderCard(f, st) {
   else if (f.phase === 0) t = f.looking?.total ? `Looking through it: ${num(f.looking.done)} of ${num(f.looking.total)}.` : 'Looking through it.';
   else if (f.phase === 1) t = 'The report is ready. Nothing has been sent.';
   else {
-    t = `${num(f.already)} safe`;
+    t = `${num(f.already + f.gone)} safe`;
+    if (f.gone) t += ` · ${num(f.gone)} no longer on this computer`;
     if (f.sending) t += ` · sending ${num(f.sending.done)} of ${num(f.sending.total)}`;
     if (f.pending && !f.auto) t += ` · ${num(f.pending)} waiting for your OK`;
     if (f.unreadable) t += ` · ${num(f.unreadable)} could not be read`;
@@ -981,6 +1009,11 @@ const DO = {
   },
   /** A yes to what the report showed, and on to the next thing that needs one. */
   accept: (a) => agree(a, {}),
+  withprivate: (a) => agree(a, { asked: true }),
+  async withoutprivate(a) {
+    const n = await engine.call('hold_doubtful', { id: a.id });
+    return agree({ ...a, expect: a.expect - n }, { asked: true });
+  },
   /** A yes to the few items on screen that are ticked. */
   acceptfew({ id, as_of }) {
     const v = S.d.items;
@@ -1058,13 +1091,15 @@ async function agree(a, more) {
   const f = folder(a.id);
   const [who, name, first] = [S.who, f?.name || S.d.name, !f || f.phase < 2];
   let r;
-  try { r = await engine.call('accept', { ...a, ...more }); } catch (e) {
+  try { r = await engine.call('accept', { id: a.id, as_of: a.as_of, expect: a.expect, ...more }); } catch (e) {
     if (!String(e).startsWith('Something changed while you were looking')) throw e;
     // nothing was sent: what is there now is shown, and asked about again
     say(String(e));
     await refresh();
     return again();
   }
+  // some of it has a name that suggests otherwise: one question first
+  if (r.ask) return go('private', { ...a, chain: S.a.chain });
   await refresh();
   if (r.added > 0) S.sent = { who, id: a.id, name, n: r.added };
   else if (first) say(`${name} is being looked after from now on.`);

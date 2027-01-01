@@ -19,7 +19,7 @@ alias reliquary='docker exec -it reliquary reliquary'
 
 **Without Docker:** `cargo build --release -p reliquary-server`, then follow the comments in `deploy/reliquary.service`.
 
-Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. `reliquary status` lists them until you delete the files. Run it every day until then: a request for help from a relative appears nowhere else. Restart the server after changing settings.
+Settings are in `reliquary.toml` in the data directory. The ones worth a look are `keep_free_gb` (uploads stop when less than this would be left; 50 by default), `review` (who looks over what is for the family) and `[mail]`. Try the mail settings with `reliquary test-mail`. Until mail is set up, messages to you collect in the `unsent` folder. `reliquary status` lists them until you delete the files. Run it every day until then: a request for help from a relative appears nowhere else. Restart the server after changing settings.
 
 **`contact`: how relatives reach you when they are stuck.** One line, for example:
 
@@ -107,6 +107,7 @@ RELIQUARY_SIGN_COMMAND="$HOME/.config/reliquary-release/sign-windows %1" scripts
 | Invite someone | `reliquary invite "Maria"`, then send them the message it prints. It has your address, four words, and the same as a link. The words can also be read out on the phone. |
 | Replace or add a computer | `reliquary invite "Maria" --new-computer` |
 | See what needs a decision | `reliquary todo` |
+| Look over what is new for the family | `reliquary review`; see "Looking over" below |
 | Decide | `reliquary yes 3` or `reliquary no 3 "reason"` |
 | Someone else shares that computer | `reliquary invite "José"` as usual. They open it on the shared computer, and the app asks. |
 | Bring back a removal | `reliquary undo 3` (within 30 days) |
@@ -117,6 +118,30 @@ RELIQUARY_SIGN_COMMAND="$HOME/.config/reliquary-release/sign-windows %1" scripts
 | Check every stored file | `reliquary verify` |
 
 With Docker, `get` can only write inside the data directory: use `--to /var/lib/reliquary/out`, find the files in `$RELIQUARY_DIR/out`, and delete that folder afterwards.
+
+### Looking over what is for the family
+
+What relatives keep "for the whole family" waits for you before any other relative is shown that it exists. It is stored and safe from the first moment, and whoever added it can get it back. What is "only me and you" has nothing to wait for and is not listed.
+
+```
+reliquary review                          # numbered batches, those with a telling name or kind first
+reliquary review look 4 --to /tmp/look    # copies of batch 4, to look at; delete the folder afterwards
+reliquary review show 4                   # the family may see it ("show harmless": every batch without a remark)
+reliquary review keep 5                   # it stays between that person and you
+reliquary review kept                     # what you kept, to change your mind
+```
+
+With Docker, use `--to /var/lib/reliquary/look` and find the copies in `$RELIQUARY_DIR/look`.
+
+- **By hand or automatic:** `review` in `reliquary.toml`. `"by-hand"` (as installed): you decide about everything. `"automatic"`: after `review_days` (3) the server lets through pictures, videos and sound with nothing telling about their name, once a day, and the rest waits for you. Restart the server after changing it.
+- **What counts as telling:** a name with a word like "private", "bank" or "passport", anything that is not a picture, video or sound, scans and screenshots, and a file the same person keeps to themselves elsewhere. **Nobody looks at what a picture shows.** A private photo called `IMG_2041.jpg` in an ordinary folder passes the automatic review. Only looking finds that one.
+- **A number stands for exactly what was listed.** What arrives afterwards gets a number of its own. A file that was only renamed keeps your decision.
+- **Keeping is not deleting, and the person is not told.** Tell them yourself. If they want it gone altogether, they ask for its removal in the app.
+- The daily email mentions what waits, at most once a week; `reliquary status` always does.
+- There is no place yet where the family can look at each other's things. Until there is, all that depends on this is whether a report says "some were added by Maria".
+- After an update from a version without this, everything already kept for the family waits once.
+
+### Good to know
 
 - **Guessing the four words** is not practical: there are ten million million combinations, the server takes at most ten tries a second, and it emails you when somebody makes many wrong ones.
 - **When someone presses "Tell … something is wrong"**, an email arrives within a minute with what they wrote and how their app is doing. It names folders, never files.

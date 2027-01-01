@@ -21,7 +21,20 @@ pub struct Config {
     pub undo_days: i64,
     /// A computer silent for this long is mentioned in the daily email.
     pub silent_days: i64,
+    /// Who decides when the family may see what relatives keep for it.
+    pub review: Review,
+    /// How long it waits before it is let through automatically.
+    pub review_days: i64,
     pub mail: Option<Mail>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum Review {
+    /// The organiser, for everything.
+    ByHand,
+    /// The server, except where something looks as if it was not meant for everyone.
+    Automatic,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -57,6 +70,8 @@ impl Default for Config {
             keep_free_gb: 50,
             undo_days: 30,
             silent_days: 30,
+            review: Review::ByHand,
+            review_days: 3,
             mail: None,
         }
     }

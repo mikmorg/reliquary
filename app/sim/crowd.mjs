@@ -29,7 +29,7 @@ const WANTS = {
   new: /family archive|yes|add|ok|open|see|look/i,
   back: /back\b|restore|recover|deleted|undo|find|get|put|yes|family archive/i,
 };
-const AWAY = /^‹|cancel|not now|don't|no,|leave|stop|pause|tell|later|another browser|linux|chrome|firefox|larger text/i;
+const AWAY = /^‹|cancel|not now|don't|no,|leave(?! (these|this)\b)|stop|pause|tell|later|another browser|linux|chrome|firefox|larger text/i;
 
 class Mind {
   constructor(p, type, rnd) {
@@ -87,7 +87,7 @@ class Mind {
   async done(goal, all, where) {
     if (goal === 'back') return fs.readdirSync(this.p.home, { recursive: true }).some((f) => path.basename(f).startsWith(path.parse(this.lost).name)); // anywhere will do: the app may have put it in a folder of its own
     if (this.p.view !== 'app') return false;
-    return /^Our family archive/.test(where) && /Everything is safe|being added|are on the way|Nothing is waiting/i.test(all) || /Nothing new/.test(where);
+    return /^Our family archive/.test(where) && /Everything you added is safe|being added|are on the way|Nothing is waiting/i.test(all) || /Nothing new/.test(where);
   }
   async leave() { for (let i = 0; i < 3 && this.p.view !== 'desk'; i++) await this.p.shut(); }
   end(secs, how) { this.mins += secs / 60; this.out.push(`day ${this.p.world.day()}: ${this.goal}, ${how} (${Math.round(secs)} s)`); return how; }

@@ -4,7 +4,7 @@
 
 use reliquary_client::discover::Places;
 use reliquary_client::engine::{Engine, Tuning};
-use reliquary_server::{admin, api::App, config::Config, db, jobs};
+use reliquary_server::{admin, api::App, config::Config, db, jobs, review};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -73,6 +73,12 @@ impl Home {
         let mut p = Pc { root, e: None };
         p.on();
         p
+    }
+    /// The organiser lets the family see everything that waits for it.
+    fn show_all(&self) {
+        review::list(&self.data, false).unwrap();
+        let n: Vec<String> = db::open(&self.data).unwrap().prepare("SELECT id FROM reviews WHERE doubt<2").unwrap().query_map([], |r| r.get::<_, i64>(0)).unwrap().map(|n| n.unwrap().to_string()).collect();
+        review::decide(&self.data, &n, true).unwrap();
     }
     fn joined(&self, who: &str) -> Pc {
         let p = self.pc(who);
@@ -271,7 +277,7 @@ fn nothing_leaves_before_a_yes_and_the_folder_is_never_touched() {
     }
     maria.agree(&id);
     assert_eq!(maria.numbers(&id), [3, 0, 0, 5]);
-    assert_eq!(maria.status()["tray"]["text"], "Everything is safe.");
+    assert_eq!(maria.status()["tray"]["text"], "Everything you added is safe.");
     for b in [&b"beach a"[..], b"beach b", b"loose"] {
         assert_eq!(fs::read(h.app.store.blob(&reliquary_common::hash_bytes(b))).unwrap(), b);
     }
@@ -308,6 +314,7 @@ fn what_someone_else_added_is_not_sent_again() {
     maria.agree(&p);
     let d = maria.add("Documents", "personal");
     maria.agree(&d);
+    h.show_all();
     let dad = h.joined("Dad");
     dad.write("Pictures/copy of a.jpg", b"same photo");
     dad.write("Pictures/form.pdf", b"same tax form");
@@ -570,12 +577,12 @@ fn a_new_computer_gets_everything_back_once_confirmed() {
     // at no moment is it said that everything is safe while it is not
     let s = new.wait("them to be known as safe", |s| {
         let safe: u64 = s["folders"].as_array().unwrap().iter().map(|f| f["already"].as_u64().unwrap()).sum();
-        assert!(safe == 6 || s["tray"]["text"] != "Everything is safe.", "{s}");
+        assert!(safe == 6 || s["tray"]["text"] != "Everything you added is safe.", "{s}");
         safe == 6
     });
-    assert_eq!(s["tray"]["text"], "Everything is safe.");
+    assert_eq!(s["tray"]["text"], "Everything you added is safe.");
     new.write("Pictures/just now.jpg", b"perhaps still being written");
-    let s = new.wait("a new file", |s| s["tray"]["text"] != "Everything is safe.");
+    let s = new.wait("a new file", |s| s["tray"]["text"] != "Everything you added is safe.");
     assert_eq!(s["tray"]["text"], "Looking at 1 new item. The rest is safe.");
     fs::remove_file(new.root.join("Pictures/just now.jpg")).unwrap();
     new.off();
@@ -1410,7 +1417,7 @@ impl Shared {
     #[track_caller]
     fn agree(&self, who: usize, id: &str) {
         let r = self.ok("report", json!({"who": who, "id": id}));
-        self.ok("accept", json!({"who": who, "id": id, "as_of": r["as_of"], "expect": r["add"]}));
+        self.ok("accept", json!({"who": who, "id": id, "as_of": r["as_of"], "expect": r["add"], "asked": true}));
         self.wait("all of it to be safe", |s| s["people"][who]["folders"].as_array().unwrap().iter().any(|f| f["id"] == id && f["phase"] == 2 && f["sending"].is_null()));
     }
     fn write(&self, rel: &str, body: &[u8]) {
@@ -1594,9 +1601,9 @@ fn the_clock_speaks_for_both() {
     let a = s.add(0, "Pictures", "family");
     let b = s.add(1, "Documents", "personal");
     s.agree(0, &a);
-    assert_ne!(s.ok("status", json!({}))["tray"]["text"], "Everything is safe.", "his report is waiting");
+    assert_ne!(s.ok("status", json!({}))["tray"]["text"], "Everything you added is safe.", "his report is waiting");
     s.agree(1, &b);
-    s.wait("calm", |s| s["tray"]["text"] == "Everything is safe.");
+    s.wait("calm", |s| s["tray"]["text"] == "Everything you added is safe.");
     // new things of his, looked at only after a while
     fs::write(s.root.join("Documents/new.pdf"), b"new").unwrap();
     let mut said = vec![];
@@ -1798,6 +1805,7 @@ fn a_few_new_items_go_exactly_as_shown() {
     dad.write("Pictures/x.jpg", &photo(77));
     let theirs = dad.add("Pictures", "family");
     dad.agree(&theirs);
+    h.show_all();
     pc.drop_in("Pictures/from dad.jpg", &photo(77));
     let t = Instant::now();
     let few = loop {
@@ -2303,4 +2311,46 @@ fn what_stands_in_the_way_is_said() {
     let second = h.pc("second");
     second.ok("join", json!({"link": h.invite("Ana", true)}));
     assert_eq!(second.status()["held_up"], "unconfirmed");
+}
+
+#[test]
+fn telling_names_are_asked_about_before_the_yes() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    for p in ["Private/a.jpg", "Private/2020/b.jpg", "Beach/c.jpg", "Beach/bank card.jpg"] {
+        pc.write(&format!("Pictures/{p}"), p.as_bytes());
+    }
+    pc.write("Documents/passwords.txt", b"1234");
+    pc.write("Documents/Bank/January.pdf", b"bank");
+    let yes = |id: &str, more: Value| {
+        let r = pc.ok("report", json!({"id": id}));
+        let mut a = json!({"id": id, "as_of": r["as_of"], "expect": r["add"]});
+        a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        (r, pc.ok("accept", a))
+    };
+    let pics = pc.add("Pictures", "family");
+    pc.folder(&pics, "its report", |f| f["phase"] == 1);
+    let (r, a) = yes(&pics, json!({}));
+    assert_eq!(r["ask"], json!([{"dir": true, "name": "Private", "n": 2}, {"dir": false, "name": "Beach/bank card.jpg", "n": 1}]));
+    assert_eq!(a, json!({"ask": true}));
+    assert_eq!(pc.ok("report", json!({"id": pics}))["phase"], 1, "nothing was agreed to");
+    // left out: also what comes into that folder later
+    assert_eq!(pc.ok("hold_doubtful", json!({"id": pics})), 3);
+    assert_eq!(yes(&pics, json!({})).1["added"], 1);
+    pc.folder(&pics, "the rest to be safe", |f| f["already"] == 1 && f["held"] == 3 && f["sending"].is_null());
+    pc.write("Pictures/Private/later.jpg", b"later");
+    pc.folder(&pics, "the later one to be held too", |f| f["held"] == 4 && f["pending"] == 0);
+    // where only the organiser sees it, bank papers are what it is for; passwords are not
+    let docs = pc.add("Documents", "personal");
+    pc.folder(&docs, "its report", |f| f["phase"] == 1);
+    let (r, _) = yes(&docs, json!({}));
+    assert_eq!(r["ask"], json!([{"dir": false, "name": "passwords.txt", "n": 1}]));
+    assert_eq!(yes(&docs, json!({"asked": true})).1["added"], 2, "a yes to them is a yes");
+    pc.folder(&docs, "both to be safe", |f| f["already"] == 2 && f["sending"].is_null());
+    // what is deleted here is still in the archive, and is still counted
+    fs::remove_file(pc.root.join("Documents/Bank/January.pdf")).unwrap();
+    pc.folder(&docs, "it to be counted as gone from here", |f| f["already"] == 1 && f["gone"] == 1);
+    // a file that was only moved is not gone
+    fs::rename(pc.root.join("Documents/passwords.txt"), pc.root.join("Documents/old.txt")).unwrap();
+    pc.folder(&docs, "the move to be noticed", |f| f["already"] == 1 && f["gone"] == 1 && f["pending"] == 0 && f["checking"] == 0);
 }

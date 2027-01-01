@@ -2,7 +2,7 @@
 
 use reliquary_common::api::*;
 use reliquary_common::hash_bytes;
-use reliquary_server::{admin, api::App, config::Config, db, jobs};
+use reliquary_server::{admin, api::App, config::Config, db, jobs, review};
 use reqwest::blocking::{Client, Response};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -61,6 +61,13 @@ impl T {
     fn join_raw(&self, code: &str, pc: &str) -> Response {
         let j = json!({"code": code, "computer": pc, "os": "Windows 11", "version": "0.1.0"});
         self.http.post(format!("{}/api/v1/join", self.url)).json(&j).send().unwrap()
+    }
+    /// Let the family see everything that waits.
+    fn show_all(&self) {
+        let c = db::open(&self.data).unwrap();
+        review::list(&self.data, false).unwrap();
+        let n: Vec<String> = c.prepare("SELECT id FROM reviews WHERE doubt<2").unwrap().query_map([], |r| r.get::<_, i64>(0)).unwrap().map(|n| n.unwrap().to_string()).collect();
+        review::decide(&self.data, &n, true).unwrap();
     }
     fn join(&self, name: &str, pc: &str, new: bool) -> (Pc<'_>, Joined) {
         let c = code(&admin::invite(&self.data, name, new).unwrap());
@@ -199,7 +206,9 @@ fn people_see_only_what_they_should() {
     dad.folder("d1", "family");
     let beach = maria.send("m-fam", "beach.jpg", b"beach");
     let tax = maria.send("m-own", "tax.pdf", b"tax");
-    // names only for what was shared with the family
+    // names only for what was shared with the family, and looked over
+    assert_eq!(dad.held(&beach).unwrap().by, None);
+    t.show_all();
     assert_eq!(dad.held(&beach).unwrap().by.as_deref(), Some("Maria"));
     assert_eq!(dad.held(&tax).unwrap().by, None);
     assert_eq!(maria.held(&tax).unwrap().by.as_deref(), Some("you"));
@@ -235,6 +244,8 @@ fn opening_up_is_immediate_and_closing_is_a_request() {
     let h = maria.send("f", "a.jpg", b"a");
     assert_eq!(dad.held(&h).unwrap().by, None);
     maria.folder("f", "family");
+    assert_eq!(dad.held(&h).unwrap().by, None, "not before it was looked over");
+    t.show_all();
     assert_eq!(dad.held(&h).unwrap().by.as_deref(), Some("Maria"));
     // simply saying "personal" does not take it back
     maria.folder("f", "personal");
@@ -246,6 +257,9 @@ fn opening_up_is_immediate_and_closing_is_a_request() {
     admin::yes(&t.data, r.id).unwrap();
     assert_eq!(dad.held(&h).unwrap().by, None);
     assert_eq!(maria.mine().folders[0].level, Level::Personal);
+    // opened up once more, it is looked over once more
+    maria.folder("f", "family");
+    assert_eq!(dad.held(&h).unwrap().by, None);
 }
 
 #[test]
@@ -808,13 +822,14 @@ fn the_daily_email_names_who_is_stuck() {
     has("Dad has 1 item waiting for their OK on the computer \"Desktop\", for two weeks. It is not in the archive until Dad says yes in the app. The computer was last in touch 5 days ago. A call from you may help.");
     has("Ana joined 6 days ago and has added nothing yet. 240 items are waiting for their OK on the computer \"Ana-PC\". A call from you may help.");
     assert!(!all.iter().any(|n| n.contains("Ben") || n.contains("Eve")), "{all:#?}");
-    assert_eq!(all.len(), 3, "{all:#?}");
+    has("3 items kept for the whole family wait for you to look over. Until then only you and whoever added them can see them. To begin: reliquary review");
+    assert_eq!(all.len(), 4, "{all:#?}");
     // it is in the one email of the day
     let mail: String = std::fs::read_dir(t.data.join("unsent")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
     assert!(mail.contains("Ana joined 6 days ago and has added nothing yet.") && mail.contains("the oldest for two weeks"), "{mail}");
     // and it is not said again tomorrow
     jobs::daily(&t.app).unwrap();
-    assert_eq!(news().len(), 3);
+    assert_eq!(news().len(), 4);
     // the organiser's own look
     let s = admin::status(&t.data).unwrap();
     let since = s.split("40 waiting for their OK, the oldest since ").nth(1).unwrap_or_else(|| panic!("{s}"));
@@ -823,4 +838,91 @@ fn the_daily_email_names_who_is_stuck() {
     maria.checkin();
     let s = admin::status(&t.data).unwrap();
     assert!(s.contains("Laptop: last in touch just now, 2 waiting for their OK, 1 held back, version"), "{s}");
+}
+
+#[test]
+fn what_is_for_the_family_waits_to_be_looked_over() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    maria.folder("m", "family");
+    maria.folder("own", "personal");
+    let by = |h: &str| dad.held(h).unwrap().by;
+    let see = |h: &str| by(h).as_deref() == Some("Maria");
+    let list = || review::list(&t.data, false).unwrap();
+    let number = |s: &str, of: &str| -> String {
+        let l = s.lines().find(|l| l.contains(of)).unwrap_or_else(|| panic!("{of} in\n{s}"));
+        l.split_whitespace().next().unwrap().to_string()
+    };
+    let decide = |n: &str, show: bool| review::decide(&t.data, &[n.to_string()], show).unwrap();
+
+    assert!(list().contains("Nothing is waiting"));
+    let beach = maria.send("m", "Beach/a.jpg", b"beach");
+    let card = maria.send("m", "Beach/bank card.jpg", b"card");
+    let letter = maria.send("m", "letter.docx", b"letter");
+    let own = maria.send("own", "x.jpg", b"own");
+    // safe and hers meanwhile, but nobody else hears of it
+    assert_eq!(by(&beach), None);
+    assert_eq!(maria.fetch(&beach).bytes().unwrap().as_ref(), b"beach");
+    let s = list();
+    assert!(s.contains("bank card.jpg  (a name that suggests something private)") && s.contains("letter.docx  (not a picture, video or sound)"), "{s}");
+    assert!(s.find("bank card").unwrap() < s.find("Nothing about these looks private").unwrap(), "{s}");
+    assert!(!s.contains("x.jpg"), "what is only for her and the organiser has nothing to wait for: {s}");
+    assert_eq!(s, list(), "the numbers stay");
+    assert!(admin::status(&t.data).unwrap().contains("3 items kept for the whole family wait to be looked over, 2 of them possibly private"));
+
+    // a number stands for what was listed, not for what came later
+    let later = maria.send("m", "Beach/later.jpg", b"later");
+    decide("harmless", true);
+    assert!(see(&beach) && !see(&card) && !see(&later));
+    let s = list();
+    let out = t.data.join("look");
+    let n = number(&s, "Folder m/Beach: 1 item");
+    assert!(review::look(&t.data, n.parse().unwrap(), &out).unwrap().contains("Copied 1 item"));
+    assert_eq!(std::fs::read(out.join("Beach/bank card.jpg")).unwrap(), b"card");
+    assert!(review::look(&t.data, n.parse().unwrap(), &out).is_err(), "never into a folder with something in it");
+
+    // kept back: also when it is renamed, and until it is decided otherwise
+    assert!(decide(&n, false).contains("Maria is not told"));
+    maria.see("m", "Beach/IMG_1.jpg", &card, 1);
+    assert!(!see(&card) && !list().contains("IMG_1"));
+    assert_eq!(maria.fetch(&card).status(), 200, "it is still hers");
+    let kept = review::list(&t.data, true).unwrap();
+    assert!(kept.contains("bank card.jpg") && kept.contains("IMG_1.jpg"), "{kept}");
+
+    // shown by mistake, renamed since, and taken back
+    let n = number(&list(), "Maria, Folder m: 1 item");
+    decide(&n, true);
+    maria.see("m", "renamed.docx", &letter, 1);
+    assert!(see(&letter));
+    decide(&n, false);
+    assert!(!see(&letter));
+
+    // what she keeps to herself elsewhere is not harmless here
+    maria.see("m", "Beach/y.jpg", &own, 1);
+    assert!(list().contains("Beach/y.jpg  (the same is kept between them and you elsewhere)"));
+    assert!(review::decide(&t.data, &["999".into()], true).is_err() && review::decide(&t.data, &[], true).is_err());
+
+    // automatically: only what looks harmless, and only after some days
+    let mut app = App::open(t.data.clone(), (*t.app.cfg).clone()).unwrap();
+    app.cfg = std::sync::Arc::new(Config { review: reliquary_server::config::Review::Automatic, ..(*t.app.cfg).clone() });
+    jobs::daily(&app).unwrap();
+    assert!(!see(&later));
+    db::open(&t.data).unwrap().execute("UPDATE sightings SET seen_at=seen_at-4*86400", []).unwrap();
+    jobs::daily(&app).unwrap();
+    assert!(see(&later) && !see(&own) && !see(&card) && !see(&letter));
+}
+
+#[test]
+fn an_older_catalogue_waits_to_be_looked_over_too() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    maria.folder("m", "family");
+    let h = maria.send("m", "a.jpg", b"a");
+    db::open(&t.data).unwrap().execute_batch("DROP INDEX sightings_waiting; ALTER TABLE sightings DROP COLUMN shown; DROP TABLE reviews;").unwrap();
+    db::open(&t.data).unwrap();
+    assert_eq!(dad.held(&h).unwrap().by, None);
+    t.show_all();
+    assert_eq!(dad.held(&h).unwrap().by.as_deref(), Some("Maria"));
 }

@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod kinds;
+pub mod names;
 pub mod rules;
 
 use sha2::{Digest, Sha256};

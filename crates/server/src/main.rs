@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use reliquary_server::{admin, api, config::Config, mail};
+use reliquary_server::{admin, api, config::Config, mail, review};
 use std::path::PathBuf;
 
 /// The family archive: the service, and the organiser's commands.
@@ -36,6 +36,11 @@ enum Cmd {
     },
     /// What is waiting for your decision
     Todo,
+    /// Look over what relatives keep for the whole family, before the family can see it
+    Review {
+        #[command(subcommand)]
+        what: Option<ReviewCmd>,
+    },
     /// Agree to a request
     Yes { number: i64 },
     /// Refuse a request; the reason is shown to the person
@@ -77,6 +82,22 @@ enum Cmd {
     Daily,
 }
 
+#[derive(Subcommand)]
+enum ReviewCmd {
+    /// Copy a batch into a new folder, to look at it
+    Look {
+        number: i64,
+        #[arg(long)]
+        to: PathBuf,
+    },
+    /// Let the family see these batches; "harmless" means all without a remark
+    Show { numbers: Vec<String> },
+    /// Keep these batches between the person and you
+    Keep { numbers: Vec<String> },
+    /// What you kept, in case you change your mind
+    Kept,
+}
+
 fn main() {
     let cli = Cli::parse();
     match run(cli) {
@@ -106,6 +127,13 @@ fn run(cli: Cli) -> Result<String> {
             match cmd {
                 Cmd::Invite { name, new_computer } => admin::invite(d, &name, new_computer),
                 Cmd::Todo => admin::todo(d),
+                Cmd::Review { what } => match what {
+                    None => review::list(d, false),
+                    Some(ReviewCmd::Kept) => review::list(d, true),
+                    Some(ReviewCmd::Look { number, to }) => review::look(d, number, &to),
+                    Some(ReviewCmd::Show { numbers }) => review::decide(d, &numbers, true),
+                    Some(ReviewCmd::Keep { numbers }) => review::decide(d, &numbers, false),
+                },
                 Cmd::Yes { number } => admin::yes(d, number),
                 Cmd::No { number, reason } => admin::no(d, number, &reason),
                 Cmd::Undo { number } => admin::undo(d, number),

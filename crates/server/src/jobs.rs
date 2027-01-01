@@ -74,10 +74,11 @@ pub fn check_space(app: &App, c: &Connection) -> Result<()> {
 type Step = (&'static str, &'static str, fn(&App, &mut Connection) -> Result<()>);
 
 /// The summary comes last, so that it can tell what the others found.
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 6] = [
     ("purge", "Clearing out what is no longer needed", purge),
     ("verify", "Checking the stored files", verify),
     ("look", "Looking for computers that need attention", look),
+    ("review", "Looking over what is new for the family", review),
     ("backup", "Copying the catalogue", backup),
     ("digest", "Sending the daily summary", digest),
 ];
@@ -201,6 +202,21 @@ fn look(app: &App, c: &mut Connection) -> Result<()> {
     silent(app, c, t)?;
     failing_updates(c, t)?;
     stuck(app, c, t)
+}
+
+/// Let through what may be, and say what waits for the organiser.
+fn review(app: &App, c: &mut Connection) -> Result<()> {
+    if app.cfg.review == crate::config::Review::Automatic {
+        crate::review::by_itself(c, now() - app.cfg.review_days * DAY)?;
+    }
+    let (n, doubt) = crate::review::waiting(c)?;
+    let ask = if app.cfg.review == crate::config::Review::Automatic { doubt } else { n };
+    if ask > 0 {
+        db::news(c, "review", false, 7 * DAY, &format!(
+            "{} kept for the whole family {} for you to look over{}. Until then only you and whoever added them can see them. To begin: reliquary review",
+            items(n), if n == 1 { "waits" } else { "wait" }, crate::review::of_which(doubt)))?;
+    }
+    Ok(())
 }
 
 /// How far back the days on which a computer was in touch are remembered.

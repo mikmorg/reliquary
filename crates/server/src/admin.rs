@@ -36,6 +36,10 @@ pub fn init(data: &Path, url: &str, organiser: &str) -> Result<String> {
         "contact = \"\"",
         "# One line that tells relatives how to reach you when they are stuck. It is shown on their\n# invitation page and in the app. For example: \"Call Mike on 01632 960123\"\ncontact = \"\"",
     );
+    text = text.replace(
+        "review = ",
+        "# What relatives keep for the whole family waits until it has been looked over. \"by-hand\": you\n# decide about everything, with: reliquary review. \"automatic\": after review_days the server lets\n# through what looks harmless, and only the rest waits for you.\nreview = ",
+    );
     text.push_str(
         "\n# Emails to you. Remove the # signs and fill in your mail provider's details,\n# then try it with: reliquary test-mail\n#[mail]\n#to = \"you@example.org\"\n#from = \"reliquary@example.org\"\n#host = \"smtp.example.org\"\n#port = 587\n#security = \"starttls\"\n#user = \"\"\n#password = \"\"\n",
     );
@@ -235,7 +239,7 @@ pub fn yes(data: &Path, id: i64) -> Result<String> {
         }
         "personal" => {
             tx.execute("UPDATE folders SET level='personal' WHERE id=?1", [&folder])?;
-            tx.execute("UPDATE sightings SET level='personal' WHERE folder=?1", [&folder])?;
+            tx.execute("UPDATE sightings SET level='personal', shown=NULL WHERE folder=?1", [&folder])?;
             format!("Done. Only {name} and you can see it now.\n")
         }
         _ => {
@@ -353,6 +357,10 @@ pub fn status(data: &Path) -> Result<String> {
     }
     if open > 0 {
         let _ = writeln!(s, "{open} waiting for your decision. See: reliquary todo");
+    }
+    let waits = crate::review::waiting(&c)?;
+    if waits.0 > 0 {
+        let _ = writeln!(s, "{} kept for the whole family {} to be looked over{}. See: reliquary review", items(waits.0), if waits.0 == 1 { "waits" } else { "wait" }, crate::review::of_which(waits.1));
     }
     let troubles = crate::jobs::troubles(&c)?;
     if !troubles.is_empty() {

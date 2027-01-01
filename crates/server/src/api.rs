@@ -509,7 +509,7 @@ async fn held(State(app): State<App>, h: HeaderMap, Json(q): Json<HeldQuery>) ->
     let mut have = c.prepare_cached("SELECT state FROM blobs WHERE hash=?1")?;
     let mut mine = c.prepare_cached("SELECT 1 FROM sightings WHERE hash=?1 AND person=?2 AND removed IS NULL LIMIT 1")?;
     let mut theirs = c.prepare_cached(
-        "SELECT p.name FROM sightings s JOIN persons p ON p.id=s.person WHERE s.hash=?1 AND s.level='family' AND s.removed IS NULL ORDER BY s.id LIMIT 1",
+        "SELECT p.name FROM sightings s JOIN persons p ON p.id=s.person WHERE s.hash=?1 AND s.level='family' AND s.shown=1 AND s.removed IS NULL ORDER BY s.id LIMIT 1",
     )?;
     let mut out = vec![];
     for x in q.hashes {
@@ -586,6 +586,8 @@ async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let level = own_folder(&tx, &q.folder, w.person)?.ok_or_else(missing)?;
     let t = now();
+    // a file that was only moved or renamed keeps what was decided about it
+    let decided = "(SELECT shown FROM sightings WHERE hash=?5 AND person=?1 AND folder=?3 AND shown IS NOT NULL ORDER BY shown LIMIT 1)";
     let (mut safe, mut gone) = (vec![], vec![]);
     for i in q.items {
         let size: Option<i64> = tx.query_row("SELECT size FROM blobs WHERE hash=?1 AND state='ok'", [&i.hash], |r| r.get(0)).optional()?;
@@ -594,8 +596,8 @@ async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings
             continue;
         };
         tx.execute(
-            "INSERT INTO sightings(person,computer,folder,path,hash,size,mtime,seen_at,level) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-             ON CONFLICT(computer,folder,path,hash) DO UPDATE SET removed=NULL, mtime=?7, seen_at=?8, level=?9",
+            &format!("INSERT INTO sightings(person,computer,folder,path,hash,size,mtime,seen_at,level,shown) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,{decided})
+             ON CONFLICT(computer,folder,path,hash) DO UPDATE SET removed=NULL, mtime=?7, seen_at=?8, level=?9"),
             params![w.person, w.computer, q.folder, i.path, i.hash, size, i.mtime, t, level.as_str()],
         )?;
         safe.push(i.hash);

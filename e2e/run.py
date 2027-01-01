@@ -202,7 +202,7 @@ def first_run(maria):
     until("the server to have 28", lambda: safe("Maria") == 28, 60)
     maria.shot("made-safe")
     maria.see("Next: the photos on your phone", 30); maria.shot("phone-next"); maria.click("Not now")
-    maria.see("Everything is safe."); maria.see("28 items from your folders are in the family archive"); maria.shot("everything-safe")
+    maria.see("Everything you added is safe."); maria.see("28 items from your folders are in the family archive"); maria.shot("everything-safe")
 
 def interrupted(maria):
     say("A large film goes while the server is restarted and the proxy fails")
@@ -223,20 +223,20 @@ def closing(maria):
     maria.desk("close", "Family archive"); maria.see("It keeps working in the background"); maria.shot("closing"); maria.click("All right")
     until("the window to go", lambda: "Family archive" not in maria.desk("windows"))
     maria.run("bash", "-c", ". /tmp/session-env; gtk-launch app.reliquary.family")
-    maria.see("Everything is safe.")
+    maria.see("Everything you added is safe.")
     maria.desk("close", "Family archive")
     until("the window to go at once this time", lambda: "Family archive" not in maria.desk("windows"))
-    check("Everything is safe." in maria.desk("tray"), "the menu by the clock says how things are")
+    check("Everything you added is safe." in maria.desk("tray"), "the menu by the clock says how things are")
     maria.desk("tray", "Pause for an hour"); until("the pause", lambda: "Paused for an hour" in maria.desk("tray"))
-    maria.desk("tray", "Resume"); until("the end of the pause", lambda: "Everything is safe" in maria.desk("tray"))
-    maria.desk("tray", "Open"); maria.see("Everything is safe.")
+    maria.desk("tray", "Resume"); until("the end of the pause", lambda: "Everything you added is safe" in maria.desk("tray"))
+    maria.desk("tray", "Open"); maria.see("Everything you added is safe.")
 
 def moved_and_new(maria):
     say("She renames a folder, shows the app where it is, and adds a letter")
     (maria.home / "Genealogy").rename(maria.home / "Family history")
     maria.see("Can't find the folder \"Genealogy\"", 60); maria.shot("lost-folder")
     maria.click("Show me where it is now"); maria.choose_folder("Family history")
-    maria.see("Found it. Family history is being looked after again"); maria.see("Everything is safe.", 40)
+    maria.see("Found it. Family history is being looked after again"); maria.see("Everything you added is safe.", 40)
     check(safe("Maria") == 29, "nothing was sent again")
     put(maria.home / "Documents/Family/new letter.txt", "Dear all, a new letter.\n".encode(), time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))); own(maria.home / "Documents", 1000)
 
@@ -275,9 +275,9 @@ def new_items(maria):
 def switched_off(maria):
     say("The computer is switched off and on. The app is there again, without a window")
     dc("restart", "-t", "3", "maria"); maria.ready()
-    until("the app by the clock", lambda: "Everything is safe" in maria.desk("tray", ok=False), 60)
+    until("the app by the clock", lambda: "Everything you added is safe" in maria.desk("tray", ok=False), 60)
     check("Family archive" not in maria.desk("windows"), "no window opens by itself")
-    maria.desk("tray", "Open"); maria.see("Everything is safe."); maria.see("José")
+    maria.desk("tray", "Open"); maria.see("Everything you added is safe."); maria.see("José")
 
 def disaster():
     say("Mike's disk dies. The archive is rebuilt from the off-site copy, as the guide says")

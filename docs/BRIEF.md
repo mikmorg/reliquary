@@ -93,6 +93,8 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 
 - On 2026-12-27 the owner said "make all of your recommended improvements"; the eleven are listed in `docs/CLIENT.md`, under "After the first relative tried it".
 
+- On 2027-01-01 the owner agreed to four changes that came out of the simulated relatives (`docs/SIMULATION.md`), and asked: "I think we should have all of their uploads go to a staging area at first before they are published so I can either personally or automatically review and moderate, and ensure they didn't accidentally upload private information". Built as `reliquary review`. The owner has not yet said whether it should be by hand or automatic; it is by hand until the setting is changed.
+
 ## Still open
 
 - **A second organiser.** Today only the owner can confirm computers and answer requests. The owner wants this kept open and addressed later.

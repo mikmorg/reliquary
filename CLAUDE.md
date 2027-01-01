@@ -49,7 +49,9 @@ Each has a test; do not weaken one to make a change fit.
 - "Safe" is said only after the server has confirmed it. Computers can add, never remove or rewrite.
 - A folder that cannot be reached is "not connected", never "everything was deleted".
 - Held-back names never reach the server.
-- "Everything is safe" is never said while something is new and not yet looked at.
+- Nothing kept for the family is shown to another relative before it was looked over (`review.rs`): whatever shows one person something of another's asks for `level='family' AND shown=1`.
+- "Everything you added is safe" is never said while something is new and not yet looked at.
+- The first yes to a folder never takes along things whose names suggest something private without asking about them by name.
 - A removal the organiser agreed to covers the same folder on all of that person's computers, and nothing else.
 - What was chosen for fewer people is never taken in by a folder around it: not a folder watched by itself, not one that is no longer watched, and not one of someone else on the same computer.
 - An invitation never puts one person in another's place.

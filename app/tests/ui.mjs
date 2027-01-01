@@ -513,7 +513,7 @@ try {
   await m.shot('23-paused');
   await m.b('Resume now');
   await m.has('safe in the family archive');
-  await m.first('✓ Everything is safe.');
+  await m.first('✓ Everything you added is safe.');
 
   // adding without asking is offered once it has been earned: two yeses here, five in the app
   put(path.join(maria, 'Pictures/one more.png'), png(71));
@@ -524,7 +524,7 @@ try {
   await m.shot('24-few-picture');
   await m.b('Add this one');
   await m.has('1 item from Pictures is safe in the family archive');
-  await m.first('✓ Everything is safe.');
+  await m.first('✓ Everything you added is safe.');
   assert.equal(await m.page.locator('.step').count(), 0, 'no card appears while the screen is looked at');
   await m.b('Help');
   await m.b('‹ Back');
@@ -569,7 +569,25 @@ try {
   await m.b('Look at it');
   await m.h('1 new item in Pictures');
   await m.b('Add this one');
-  await m.first('✓ Everything is safe.');
+  await m.first('✓ Everything you added is safe.');
+
+  // names that suggest something private are asked about before they go
+  for (let i = 0; i < 24; i++) put(path.join(maria, 'Pictures', i < 20 ? 'Garden' : 'Private', `p${i}.png`), png(100 + i));
+  await until('all 24 to wait', async () => (await fold('Pictures')).pending === 24);
+  await m.b('Look at them');
+  await m.h('24 items from Pictures will be added');
+  await m.has('In it: Garden and Private.');
+  await m.b('Add 24 items');
+  await m.h('Should these go too?');
+  await m.has('Private');
+  await m.shot('27-private');
+  assert.equal((await fold('Pictures')).pending, 24, 'nothing went yet');
+  await m.b('Leave these out');
+  await m.first('✓ Everything you added is safe.');
+  await m.has('5 items held back');
+  assert.equal((await fold('Pictures')).held, 5, 'and one from before');
+  await m.shot('27a-safe');
+  admin('review', 'show', admin('review').match(/^ +(\d+)  Maria, Pictures\/Garden/m)[1]);
 
   // a drive that is put off for later: the first line still does not say that
   // everything is safe, and says so again when it goes missing another time
@@ -581,11 +599,11 @@ try {
   await first('✓ Everything the app can reach is safe.');
   await m.has('"My papers" is not connected');
   fs.renameSync(gone, here);
-  await first('✓ Everything is safe.');
+  await first('✓ Everything you added is safe.');
   fs.renameSync(here, gone);
   await first('Can\'t find the folder "My papers".');
   fs.renameSync(gone, here);
-  await first('✓ Everything is safe.');
+  await first('✓ Everything you added is safe.');
 
   // a second person on this computer
   await m.b('Help');

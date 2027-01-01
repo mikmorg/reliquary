@@ -166,6 +166,8 @@ struct Counts {
     known: u64,
     /// Since when the oldest new item has waited; 0 if none does.
     oldest: i64,
+    /// Safe in the archive, and no longer anywhere on this computer.
+    gone: u64,
 }
 
 impl Inner {
@@ -354,6 +356,13 @@ impl Inner {
                     }
                 }
             }
+        }
+        for row in c
+            .prepare_cached("SELECT folder,COUNT(DISTINCT hash) FROM files g WHERE gone IS NOT NULL AND state=8 AND NOT EXISTS(SELECT 1 FROM files h WHERE h.hash=g.hash AND h.gone IS NULL) GROUP BY folder")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?
+        {
+            let (f, n) = row?;
+            m.entry(f).or_default().gone = n;
         }
         *self.counts.lock().unwrap() = (rev + 1, m.clone());
         Ok(m)
@@ -1487,6 +1496,10 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
                 v => Some(v.as_array().and_then(|v| v.iter().map(Value::as_i64).collect()).ok_or_else(|| anyhow!("Something is missing (only)."))?),
             };
             let f = index::folder(c, id)?;
+            // a few items are shown one by one; of many, those with telling names are asked about first
+            if only.is_none() && !a["asked"].as_bool().unwrap_or(false) && !doubtful(&f, &entries(c, id)?).is_empty() {
+                return Ok(json!({"ask": true}));
+            }
             let r = match send::accept(c, id, as_of, false, Some(expect), only.as_deref()) {
                 Ok(r) => r,
                 Err(x) => {
@@ -1615,6 +1628,20 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             e.changed();
             e.ring();
             json!(text)
+        }
+        // those with telling names, held back together: a folder for good, with what comes into it
+        "hold_doubtful" => {
+            let id = s(&a, "id")?;
+            let f = index::folder(c, id)?;
+            let before = entries(c, id)?;
+            for (dir, name, ids) in doubtful(&f, &before) {
+                if dir { send::hold_dir(c, id, &name)? } else { send::hold_files(c, id, &ids)? };
+            }
+            yes_reset(c, id)?;
+            e.changed();
+            e.ring();
+            let left = entries(c, id)?.iter().filter(|x| x.tick == Tick::Go).count();
+            json!(before.iter().filter(|x| x.tick == Tick::Go).count() - left)
         }
         "undo" => {
             let u = e.live.lock().unwrap().undo.take();
@@ -1960,7 +1987,30 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
         "add_bytes": n.add_bytes, "secs": secs.unwrap_or(n.add_bytes / 1_250_000), "measured": secs.is_some(), "held": n.held, "skipped": n.skipped,
         "changed": es.iter().filter(|x| x.changed && x.tick == Tick::Go).count(), "often": often,
         "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking.saturating_sub(often.len() as u64), "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
+        "ask": doubtful(&f, &es).iter().map(|d| json!({"dir": d.0, "name": d.1, "n": d.2.len()})).collect::<Vec<_>>(),
     }))
+}
+
+/// What would go, although its name suggests that its owner may not want that:
+/// whole folders by their own name, other files one by one. For the whole
+/// family anything personal is asked about; for the organiser alone, only what
+/// is likely meant for nobody.
+fn doubtful(f: &index::Folder, es: &[Entry]) -> Vec<(bool, String, Vec<i64>)> {
+    let odd = |s: &str| if f.level == Level::Family { crate::meta::personal(s) } else { crate::meta::private(s) };
+    let mut v: Vec<(bool, String, Vec<i64>)> = vec![];
+    for x in es.iter().filter(|x| x.tick == Tick::Go && odd(&x.rel)) {
+        let ends = x.rel.match_indices('/').map(|(i, _)| &x.rel[..i]);
+        let (dir, name) = match ends.into_iter().find(|d| odd(d)) {
+            Some(d) => (true, d),
+            None => (false, x.rel.as_str()),
+        };
+        match v.iter_mut().find(|y| y.0 == dir && y.1 == name) {
+            Some(y) => y.2.push(x.id),
+            None => v.push((dir, name.to_string(), vec![x.id])),
+        }
+    }
+    v.sort_by_key(|x| (!x.0, x.1.to_lowercase()));
+    v
 }
 
 /// A few new items, to be shown themselves: those that wait, those the
@@ -2069,7 +2119,7 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
             json!({
                 "few": few, "waiting_since": waiting_since,
                 "id": f.id, "name": f.name, "path": f.path, "level": f.level, "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
-                "already": x.already, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking, "fresh": x.fresh + put,
+                "already": x.already, "gone": x.gone, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking, "fresh": x.fresh + put,
                 "sending": (x.queued > 0).then(|| json!({"done": done, "total": batch})), "looking": look, "asked_personal": f.asked_personal,
             })
         })
@@ -2145,7 +2195,8 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     } else if fresh > 0 {
         ("calm", looking_at(fresh))
     } else {
-        ("calm", "Everything is safe.".into())
+        // what was left out, held back or skipped is not meant, and the words say so
+        ("calm", "Everything you added is safe.".into())
     };
     let auto = folders.iter().any(|f| f.auto);
 
@@ -2228,7 +2279,7 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
         && !index::get::<bool>(c, "phone_asked")?.unwrap_or(false)
         && offer.is_null();
     Ok(json!({
-        "todo": todo, "held_up": held_up, "done": done, "offer": offer, "phone_next": phone_next, "contact": word("contact"), "desktop_icon": desktop_icon,
+        "todo": todo, "held_up": held_up, "done": done, "offer": offer, "phone_next": phone_next, "contact": word("contact"), "desktop_icon": desktop_icon, "phone": phone_folder,
         "rev": e.rev.load(Relaxed), "state": state, "person": word("person"), "organiser": org, "tray": {"k": tray.0, "text": tray.1}, "banners": banners, "folders": fs,
         "safe": safe_all, "fresh": fresh, "large": index::get::<bool>(c, "large")?.unwrap_or(false), "checked_at": index::get::<i64>(c, "reached_at")?,
         "sending": (sending.1 > 0).then(|| json!({"done": sending.0, "total": sending.1, "bytes": l.sent_bytes, "secs": bytes_left / send::speed().unwrap_or(1_250_000).max(1), "measured": send::speed().is_some(), "stuck": l.offline || l.full || paused || power_pause, "offline": l.offline && !(l.full || paused || power_pause)})),
