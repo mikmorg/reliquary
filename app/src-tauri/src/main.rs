@@ -336,7 +336,10 @@ fn accept_invitation(app: &AppHandle, text: String) {
                     return;
                 }
                 // no connection yet, perhaps; the window shows where to paste the link meanwhile
-                Err(_) => std::thread::sleep(Duration::from_secs(15)),
+                Err(e) => {
+                    eprintln!("joining: {e}");
+                    std::thread::sleep(Duration::from_secs(15));
+                }
             }
         }
     });

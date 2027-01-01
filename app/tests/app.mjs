@@ -57,7 +57,7 @@ try {
   const s = `/session/${sessionId}`;
   const js = (script, ...args) => wd('POST', `${s}/execute/sync`, { script, args });
   const text = () => js('return document.body.innerText');
-  const has = (t) => until(`"${t}"`, async () => (await text()).includes(t));
+  const has = (t) => until(`"${t}"`, async () => (await text()).includes(t)).catch(async (e) => { throw new Error(`${e.message}\n--- window:\n${await text()}\n${await js('return location.href')}`); });
   const press = (t) => until(`the button "${t}"`, () => js('const b=[...document.querySelectorAll("button")].find(b=>b.innerText.includes(arguments[0])&&!b.disabled); if(b) b.click(); return !!b', t));
   const shot = async (n) => { if (process.argv[2]) fs.writeFileSync(path.join(process.argv[2], `app-${n}.png`), Buffer.from(await wd('GET', `${s}/screenshot`), 'base64')); };
 

@@ -42,6 +42,7 @@ class Mind {
     let secs = 0;
     const tried = new Map();
     const read = new Set();
+    const here = new Map(); // after a few presses in one place, people turn back
     let looked = rnd() < this.looks;
     let screen = '';
     let again = 0;
@@ -65,7 +66,7 @@ class Mind {
       if (secs > this.patience) { this.stuck.push(where); if (p.view !== 'desk') await this.leave(); return this.end(secs, `out of patience at "${where}"`); }
       // what to press
       const can = noticed.filter((x) => x.kind === 'button' && !x.off && !x.on);
-      const worth = (x) => (x.text === 'Close this window' ? 3 : 0) + (x.big ? 2.2 : 0) + (WANTS[goal].test(x.text) ? 1.6 : 0) - (AWAY.test(x.text) ? 2.2 : 0) - 1.3 * (tried.get(`${where}|${x.text}`) || 0) + (looked && /folders inside|look inside/i.test(x.text) ? 4 : 0);
+      const worth = (x) => (x.text === 'Close this window' ? 3 : 0) + (x.big ? 2.2 : 0) + (WANTS[goal].test(x.text) ? 1.6 : 0) - (AWAY.test(x.text) ? 2.2 : 0) - 1.3 * (tried.get(`${where}|${x.text}`) || 0) + (x.text.startsWith('‹') ? Math.min(5, 0.8 * (here.get(where) || 0)) : 0) + (looked && /folders inside|look inside/i.test(x.text) ? 4 : 0);
       const best = can.map((x) => [worth(x) - Math.log(-Math.log(rnd() || 1e-9)) * this.muddle, x]).sort((a, b) => b[0] - a[0])[0];
       if ((!best || best[0] < 1.2) && l.below) { await p.scroll(); secs += 1.5; continue; }
       // nothing found at first glance: most look a second time, properly
@@ -74,6 +75,7 @@ class Mind {
       const t = best[1];
       const k = `${where}|${t.text}`;
       tried.set(k, (tried.get(k) || 0) + 1);
+      here.set(where, (here.get(where) || 0) + 1);
       if (/folders inside/i.test(t.text)) looked = false;
       if (/^Add \d+ item|^No, just add/.test(t.text) && this.yesDay === null) this.yesDay = p.world.day();
       secs += 2 + Math.log2(can.length + 1);

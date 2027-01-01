@@ -33,6 +33,12 @@ In order of harm. The owner agreed to changing 1 to 4, which was done on 2027-01
 6. **That the organiser can see everything comes after installing.** Aisha would have wanted to know it from the invitation.
 7. **The link in the message is a dead end afterwards.** Whoever presses it again to open the app reads "This invitation cannot be used", and nothing about the app they already have. (25 times in the crowd; too many, as their message never leaves the desktop.)
 
+## After the changes
+
+The crowd of 24 again, 10 days, the same seed: 20 said yes. 4 of them sent something they did not want to (before: all 15 who had such things), each by pressing "Add this too" below its name; 13 had pressed "Leave these out" at least once. Everyone who looked for a lost thing got it back, and no file was changed. The crowd presses "Leave these out" because it is the large button; whether real people read the names, it cannot tell.
+
+On the way, a fault in the crowd itself was mended: people who opened a single document never turned back from it, and so never came to their yes. The two runs are therefore not exactly alike.
+
 ## Running it again
 
 ```bash
