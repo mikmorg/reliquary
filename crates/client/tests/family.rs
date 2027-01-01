@@ -2208,7 +2208,7 @@ fn iphone_photos_that_arrive_later_are_offered() {
         let mut pc = h.pc(who);
         pc.on_with(Tuning { busy: 1, ..quick() });
         pc.ok("join", json!({"link": h.invite(who, false)}));
-        pc.ok("started", json!({}));
+        // from the very first list, before anything else was chosen or added
         pc.ok("icloud_wanted", json!({"on": true}));
         pc
     };

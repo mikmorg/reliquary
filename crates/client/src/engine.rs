@@ -1454,6 +1454,7 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
         "google_set" => {
             // Google sends copies for a year; then it has to be asked again
             index::put(c, "google_set", &now())?;
+            index::put(c, "started", &true)?; // or the download would never be looked for
             Value::Null
         }
         "set_large" => {
@@ -1544,7 +1545,14 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             Value::Null
         }
         "icloud_wanted" => {
-            if a["on"].as_bool().unwrap_or(false) { index::put(c, "icloud_wanted", &now())? } else { index::unset(c, "icloud_wanted")? }
+            if a["on"].as_bool().unwrap_or(false) {
+                index::put(c, "icloud_wanted", &now())?;
+                // some set up the phone before anything else: that is a start too,
+                // and without it nobody would look for the photos they wait for
+                index::put(c, "started", &true)?;
+            } else {
+                index::unset(c, "icloud_wanted")?;
+            }
             Value::Null
         }
         "not_now" => {

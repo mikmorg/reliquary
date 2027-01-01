@@ -26,6 +26,8 @@ scripts/release.sh 0.2.0                        # signed installers for both sys
 
 **The whole system in Docker:** `e2e/run.py` (needs Docker and `scripts/release.sh 0.2.0 linux`; about ten minutes). Server, HTTPS proxy, mail and two Linux desktops, the released app driven by real mouse and keyboard through the accessibility tree (`e2e/desktop/desk.py`). It builds the images from the current code first; `--built` skips that. `--keep` leaves it standing, `--from <act>` carries on from there. `E2E` and `SHOTS` say where its data and pictures go. A thing the driver cannot find by name is usually a thing a screen reader cannot read out either: fix the window, not the driver.
 
+**Simulated relatives:** `cargo build && node app/sim/crowd.mjs [people] [days] [seed]` (needs Linux and `faketime`; about a minute for 4 people and 8 days) lets a crowd with human habits live with the real app, and counts who gave up where and what went out against their wishes. `app/sim/live.mjs` gives one relative's computer to a person or a language model. What came of it: `docs/SIMULATION.md`. It finds dead ends and surprises; it does not replace watching a real relative.
+
 To try it by hand: `cargo run --bin reliquary -- --data /tmp/r init --url http://127.0.0.1:8460 --organiser Me`, then `serve` and `invite`; and `cargo run -p reliquary-devbridge -- /tmp/app /tmp/home app/ui 8470`, where `/tmp/home` stands in for a home directory.
 
 `cargo test` and `cargo build` leave out the desktop shell (`app/src-tauri`), which needs WebKitGTK; name it with `-p reliquary-app`.

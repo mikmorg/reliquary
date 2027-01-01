@@ -20,6 +20,8 @@ async fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [data, home, ui, port] = &a[..] else { anyhow::bail!("usage: reliquary-devbridge <data> <home> <ui> <port>") };
     let tune = Tuning { settle: 1, checkin: 1, offline_quiet: 0, notice_gap: 0, retry: Duration::from_millis(400), mind_power: false, earn: 2, earn_gap: 0, nudge: 0, ..Default::default() };
+    // for app/sim, whose clock jumps by days: as patient as the released app, but quick to notice the time
+    let tune = if std::env::var_os("RELIQUARY_SIM").is_some() { Tuning { settle: 60, retry: Duration::from_millis(400), mind_power: false, ..Default::default() } } else { tune };
     let e = Arc::new(Hub::start(&PathBuf::from(data), Places::under(&PathBuf::from(home)), tune)?);
     let ui = Arc::new(PathBuf::from(ui));
     let app = axum::Router::new()
@@ -30,6 +32,12 @@ async fn main() -> anyhow::Result<()> {
                 Ok(v) => (StatusCode::OK, axum::Json(v)),
                 Err(s) => (StatusCode::BAD_REQUEST, axum::Json(json!(s))),
             }
+        }))
+        // what the shell would show beside the clock
+        .route("/notice", get(|State(e): State<Arc<Hub>>, u: axum::http::Uri| async move {
+            let front = u.query() == Some("front=true");
+            let n = tokio::task::spawn_blocking(move || e.take_notice(front)).await.unwrap();
+            axum::Json(n.map(|n| json!({"who": n.who, "about": n.about, "text": n.text})))
         }))
         .route("/thumb/{kind}/{id}/{side}", get(|State(e): State<Arc<Hub>>, P((k, id, side)): P<(String, i64, u32)>| async move {
             match tokio::task::spawn_blocking(move || e.thumb(&k, id, side)).await.unwrap() {
