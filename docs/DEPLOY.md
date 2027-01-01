@@ -60,11 +60,11 @@ proxy_read_timeout 600s;
 It works without the three lines too. With them, uploads go straight to the archive instead of being written to the proxy's disk first.
 
 - [ ] From a phone with its wifi off: `https://archive.example.org/health` answers `ok`.
-- [ ] Your usual monitoring watches that address, and alarms on anything but a 200 answer. This is the only alarm that reaches you without email.
+- [ ] Your usual monitoring watches that address, and alarms on anything but a 200 answer. This is the only alarm that reaches you without email. Try it: `reliquary test-mail`, wait for the alarm, then delete the message from `unsent/`.
 
 ## 4. Until email is set up: look every day
 
-**Nothing reaches you by itself.** Everything the server would have emailed is put in a folder instead. A relative who asks for help is told "Mike has been told", which is only true if you look.
+**Nothing reaches you by itself, except through the monitoring of step 3.** Everything the server would have emailed is put in a folder instead. While anything urgent lies there unread, `/health` answers with an error. A relative who asks for help is told "Mike has been told", which is only true if that alarm reaches you or you look.
 
 ```bash
 reliquary status                             # names every unread message: help requests, new computers, warnings

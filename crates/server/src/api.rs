@@ -457,7 +457,9 @@ fn mine_rev(c: &Connection, person: i64) -> rusqlite::Result<String> {
 /// For whatever watches the organiser's services. Anyone can ask, so it does
 /// not say what is wrong.
 async fn health(State(app): State<App>) -> R<Response> {
-    let ok = crate::jobs::troubles(&app.db.lock().unwrap())?.is_empty();
+    let mut ok = crate::jobs::troubles(&app.db.lock().unwrap())?.is_empty();
+    // without mail settings nothing else would tell the organiser of these
+    ok &= crate::mail::unsent(&app.data)?.iter().all(|(_, subject)| crate::jobs::is_summary(subject));
     Ok(if ok { "ok".into_response() } else { (StatusCode::SERVICE_UNAVAILABLE, "needs attention: run \"reliquary status\" on the server").into_response() })
 }
 

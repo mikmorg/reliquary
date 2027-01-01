@@ -44,7 +44,7 @@ For **Nginx Proxy Manager**, which usually runs in a container and cannot reach 
 
 Do not put single sign-on in front of it. The computers sign in with their own keys and cannot fill in a login page.
 
-**Is it still running?** The server cannot email you that it is down. Point whatever watches your other services at `https://archive.example.org/health`, which answers `ok`. It answers with an error (503) instead when the server runs but has not done its own work: part of the daily work (checking files, copying the catalogue, looking for silent computers, the summary) has missed a whole day, or an urgent message to you has waited a quarter of an hour for its email. `reliquary status` then says what and why. After the server itself was off for days this can last until the daily work has caught up.
+**Is it still running?** The server cannot email you that it is down. Point whatever watches your other services at `https://archive.example.org/health`, which answers `ok`. It answers with an error (503) instead when the server runs but has not done its own work: part of the daily work (checking files, copying the catalogue, looking for silent computers, the summary) has missed a whole day, or an urgent message to you has waited a quarter of an hour for its email. Without `[mail]` it also does so for as long as anything but a daily summary lies unread in `unsent`, so a relative asking for help sets off your alarm; delete the message to clear it, and soon, because a second problem would not show meanwhile. `reliquary status` says what and why. To try the alarm: `reliquary test-mail` without mail settings, then delete the message. After the server itself was off for days this can last until the daily work has caught up.
 
 **What is on the disk**
 

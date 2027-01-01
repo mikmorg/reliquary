@@ -399,8 +399,17 @@ fn mail_that_fails_does_not_stop_the_daily_work() {
     assert!(s.contains("Not emailed to you: \"Maria says something is wrong\"") && s.contains("The last error when sending email: "), "{s}");
     // once mail works, it goes, and all is well
     jobs::tick(&t.app).unwrap();
-    assert_eq!(health().0, 200);
     assert!(!admin::status(&t.data).unwrap().contains("NEEDS ATTENTION"));
+    // here it has gone to a folder, as there are no mail settings: an alarm until it is read and deleted
+    let (code, said) = health();
+    assert!(code == 503 && !said.contains("Maria"), "{said}");
+    let unsent = t.data.join("unsent");
+    std::fs::remove_dir_all(&unsent).unwrap();
+    assert_eq!(health().0, 200);
+    // a daily summary is none
+    std::fs::create_dir(&unsent).unwrap();
+    std::fs::write(unsent.join("20270101-030000.000001.txt"), "Reliquary: 2 things to know\n\n- a").unwrap();
+    assert_eq!(health().0, 200);
 }
 
 #[test]
