@@ -56,7 +56,8 @@ const bar = (done, total) => `<div class="track${total ? '' : ' idle'}"><i style
 const org = () => esc(S.st?.organiser || 'the family organiser');
 const two = () => S.all.length > 1;
 const onlyUs = () => `Only ${two() ? esc(S.st.person) : 'me'} and ${org()}`;
-const seen = (l) => (l === 'family' ? 'These will be kept for the whole family. They are looked over first, before anyone else can see them.' : `Only ${two() ? esc(S.st.person) : 'you'} and ${org()} will be able to see these.`);
+const claude = () => `Claude, a service on the internet, looks at small copies of the pictures, without your name. What it is unsure of, ${org()} looks at.`;
+const seen = (l, c) => (l === 'family' ? `These will be kept for the whole family. They are looked over first, before anyone else can see them.${c ? ` ${claude()}` : ''}` : `Only ${two() ? esc(S.st.person) : 'you'} and ${org()} will be able to see these.`);
 const img = (kind, id, side, who) => `<img alt="" loading="lazy" src="${esc(engine.thumb(kind, id, side, who))}">`;
 /** Who will see it, as the small text of a yes button. */
 const forWhom = (level) => (level === 'family' ? 'For the whole family' : `Only for ${two() ? esc(S.st.person) : 'me'} and ${org()}`);
@@ -512,7 +513,7 @@ const SCREENS = {
 
   help: () => `${back('Back', 'go', ['home'])}<h2>Help</h2>${contact() ? `<div class="note"><p><b>Stuck?</b> ${contact()}</p></div>` : ''}
     <details><summary>How can I tell that my things are safe?</summary><p>The first line of the main screen says so. "Safe" means that the archive at ${org()}'s house has confirmed that it holds them.</p></details>
-    <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it. What is for the whole family is looked over first, in case something private went along. It is safe from the start. There is no place yet where the family can look at it.</p><p>${org()} can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.</p></details>
+    <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it. What is for the whole family is looked over first, in case something private went along. It is safe from the start. There is no place yet where the family can look at it.</p>${S.st.folders.some((f) => f.claude) ? `<p>For ${S.st.folders.filter((f) => f.claude).map((f) => esc(f.name)).join(' and ')}: ${claude()} You can hold things back before they are sent, or ask ${org()} to look themselves.</p>` : ''}<p>${org()} can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.</p></details>
     <details><summary>I deleted something by mistake. Can I get it back?</summary><p>Yes, if it was safe already. Choose "Get something back" on the main screen. Deleting a file on your computer never removes it from the archive.</p></details>
     <details><summary>Can I delete things here to make room?</summary><p>Better not, unless you have another copy. The archive is meant as a second copy. Once yours is gone, the one at ${org()}'s house may be the only one.</p></details>
     <details><summary>Does the app change my files?</summary><p>No. It only reads them. It never changes, moves or deletes anything on your computer. When you ask for something back, it is put beside what is there and never over it.</p></details>
@@ -586,7 +587,7 @@ const SCREENS = {
     const first = r.phase < 2;
     const whom = r.level === 'family' ? 'for the whole family' : `for ${onlyUs().replace('Only me', 'only you').replace('Only ', 'only ')}`;
     let h = `${back('Not now', 'notnow', id)}${sentNote()}<h2>${r.add ? `${items(r.add)} from ${esc(r.name)} will be added, ${whom}.` : `Nothing new to add from ${esc(r.name)}.`}</h2>${moreLine(id)}
-      <div class="note"><p>${seen(r.level)} ${r.already || r.queued ? 'Nothing new is sent until you say so.' : 'Nothing has been sent yet.'}</p>${r.add && inside(r) ? `<p>${inside(r)}</p>` : ''}</div><div class="rep">
+      <div class="note"><p>${seen(r.level, r.claude)} ${r.already || r.queued ? 'Nothing new is sent until you say so.' : 'Nothing has been sent yet.'}</p>${r.add && inside(r) ? `<p>${inside(r)}</p>` : ''}</div><div class="rep">
       <section><div class="num">${num(r.already)}</div><h3>Already safe</h3><p class="d">${r.already ? `These are in the archive already${r.by ? ` (some were added by ${esc(r.by)})` : ''}. They will not be sent again.` : 'Nothing yet.'}</p></section>
       <section class="add"><div class="num">${num(r.add)}</div><h3>Will be added</h3><p class="d">${r.add ? `${size(r.add_bytes)} · ${howLong(r)}, in the background.${r.changed ? ` ${r.changed === r.add ? (r.add === 1 ? 'This is a newer version of a file that is' : 'These are newer versions of files that are') : `${num(r.changed)} of them ${r.changed === 1 ? 'is a newer version of a file that is' : 'are newer versions of files that are'}`} safe already. The earlier ${r.changed === 1 ? 'version is' : 'versions are'} kept too.` : ''}` : 'Nothing is waiting to be sent.'}${r.queued ? ` ${items(r.queued)} on the way now.` : ''}</p>`;
     if (r.add)
@@ -848,6 +849,7 @@ function folderCard(f, st) {
     if (f.pending && !f.auto) t += ` · ${num(f.pending)} waiting for your OK`;
     if (f.unreadable) t += ` · ${num(f.unreadable)} could not be read`;
   }
+  if (f.claude) t += ' · pictures looked over by Claude';
   if (f.asked_personal) t += ` · You asked ${org()} to make this personal again`;
   const ready = f.phase >= 1 && f.connected;
   let h = `<div class="card"><span class="fold" aria-hidden="true"></span><div class="txt"><b>${esc(f.name)}</b> <span class="who${f.level === 'family' ? '' : ' me'}">${f.level === 'family' ? 'For the whole family' : `Only ${two() ? esc(st.person) : 'me'} and ${org()}`}</span><div class="soft small">${t}</div></div>

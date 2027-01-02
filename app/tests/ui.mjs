@@ -383,8 +383,11 @@ try {
   await m.page.goto(`http://127.0.0.1:${base + 1}/`);
   await m.has("Can't reach the family archive since");
   await m.shot('16-offline');
+  // meanwhile the organiser lets Claude look over one folder: her app says so
+  admin('review', 'auto', 'Maria', 'Pictures');
   server = serve();
   await m.page.waitForFunction(() => !document.body.innerText.includes("Can't reach"));
+  await m.has('pictures looked over by Claude');
 
   // help, larger text, and telling the organiser
   await m.page.goto(`http://127.0.0.1:${base + 1}/`);
@@ -395,6 +398,7 @@ try {
   await m.has('Call Mike on 555 0142');
   await m.page.locator('summary', { hasText: 'Who can see my things?' }).click();
   await m.has('Mike can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.');
+  await m.has('For Pictures: Claude, a service on the internet, looks at small copies of the pictures, without your name. What it is unsure of, Mike looks at.');
   await m.shot('17a-help');
   await m.page.locator('#large').click();
   await m.page.waitForFunction(() => document.documentElement.classList.contains('large'));

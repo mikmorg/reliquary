@@ -21,20 +21,27 @@ pub struct Config {
     pub undo_days: i64,
     /// A computer silent for this long is mentioned in the daily email.
     pub silent_days: i64,
-    /// Who decides when the family may see what relatives keep for it.
-    pub review: Review,
-    /// How long it waits before it is let through automatically.
-    pub review_days: i64,
+    pub claude: Claude,
     pub mail: Option<Mail>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "kebab-case")]
-pub enum Review {
-    /// The organiser, for everything.
-    ByHand,
-    /// The server, except where something looks as if it was not meant for everyone.
-    Automatic,
+/// The service that looks over the collections put on automatic.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Claude {
+    /// Or leave empty and set ANTHROPIC_API_KEY.
+    pub key: String,
+    pub model: String,
+    /// Pictures asked about in one day, so that the bill has a limit.
+    pub most_a_day: u64,
+    /// For tests. Empty: the real one.
+    #[serde(skip_serializing)]
+    pub url: String,
+}
+impl Default for Claude {
+    fn default() -> Self {
+        Claude { key: String::new(), model: "claude-opus-5-6".into(), most_a_day: 500, url: String::new() }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -70,8 +77,7 @@ impl Default for Config {
             keep_free_gb: 50,
             undo_days: 30,
             silent_days: 30,
-            review: Review::ByHand,
-            review_days: 3,
+            claude: Claude::default(),
             mail: None,
         }
     }

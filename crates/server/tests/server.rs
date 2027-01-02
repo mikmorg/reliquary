@@ -866,7 +866,7 @@ fn what_is_for_the_family_waits_to_be_looked_over() {
     assert_eq!(maria.fetch(&beach).bytes().unwrap().as_ref(), b"beach");
     let s = list();
     assert!(s.contains("bank card.jpg  (a name that suggests something private)") && s.contains("letter.docx  (not a picture, video or sound)"), "{s}");
-    assert!(s.find("bank card").unwrap() < s.find("Nothing about these looks private").unwrap(), "{s}");
+    assert!(s.find("bank card").unwrap() < s.find("Nothing about their names looks private").unwrap(), "{s}");
     assert!(!s.contains("x.jpg"), "what is only for her and the organiser has nothing to wait for: {s}");
     assert_eq!(s, list(), "the numbers stay");
     assert!(admin::status(&t.data).unwrap().contains("3 items kept for the whole family wait to be looked over, 2 of them possibly private"));
@@ -902,15 +902,193 @@ fn what_is_for_the_family_waits_to_be_looked_over() {
     maria.see("m", "Beach/y.jpg", &own, 1);
     assert!(list().contains("Beach/y.jpg  (the same is kept between them and you elsewhere)"));
     assert!(review::decide(&t.data, &["999".into()], true).is_err() && review::decide(&t.data, &[], true).is_err());
+}
 
-    // automatically: only what looks harmless, and only after some days
-    let mut app = App::open(t.data.clone(), (*t.app.cfg).clone()).unwrap();
-    app.cfg = std::sync::Arc::new(Config { review: reliquary_server::config::Review::Automatic, ..(*t.app.cfg).clone() });
-    jobs::daily(&app).unwrap();
-    assert!(!see(&later));
-    db::open(&t.data).unwrap().execute("UPDATE sightings SET seen_at=seen_at-4*86400", []).unwrap();
-    jobs::daily(&app).unwrap();
-    assert!(see(&later) && !see(&own) && !see(&card) && !see(&letter));
+/// Stands in for Anthropic's batches: what was asked, and answers by the
+/// colour of the picture.
+#[derive(Default)]
+struct Claude {
+    asked: Vec<Vec<Value>>,
+    deleted: usize,
+    broken: bool,
+}
+fn claude(t: &T) -> (App, std::sync::Arc<std::sync::Mutex<Claude>>) {
+    use axum::{Json, Router, extract::Path, http::StatusCode, routing::{get, post}};
+    let s = std::sync::Arc::new(std::sync::Mutex::new(Claude::default()));
+    let batch = |id: String| Json(json!({"id": id, "type": "message_batch", "processing_status": "ended", "created_at": "2027-01-01T00:00:00Z", "expires_at": "2027-01-02T00:00:00Z",
+        "ended_at": "2027-01-01T00:01:00Z", "archived_at": null, "cancel_initiated_at": null, "results_url": "http://127.0.0.1/", "request_counts": {"processing": 0, "succeeded": 1, "errored": 0, "canceled": 0, "expired": 0}}));
+    let (a, b, d) = (s.clone(), s.clone(), s.clone());
+    let r = Router::new()
+        .route("/v1/messages/batches", post(move |h: axum::http::HeaderMap, Json(q): Json<Value>| async move {
+            assert_eq!(h["authorization"], "Bearer test");
+            let mut s = a.lock().unwrap();
+            if s.broken {
+                return Err((StatusCode::UNAUTHORIZED, Json(json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}))));
+            }
+            s.asked.push(q["requests"].as_array().unwrap().clone());
+            Ok(batch(format!("b{}", s.asked.len() - 1)))
+        }).layer(axum::extract::DefaultBodyLimit::disable()))
+        .route("/v1/messages/batches/{id}", get(move |Path(id): Path<String>| async move { batch(id) }).delete(move |Path(id): Path<String>| async move {
+            d.lock().unwrap().deleted += 1;
+            Json(json!({"id": id, "type": "message_batch_deleted"}))
+        }))
+        .route("/v1/messages/batches/{id}/results", get(move |Path(id): Path<String>| async move {
+            let s = b.lock().unwrap();
+            s.asked[id[1..].parse::<usize>().unwrap()].iter().rev().map(|q| {
+                let p = picture(q).to_rgb8().get_pixel(5, 5).0;
+                let (text, stop) = match p.map(|x| x > 128) {
+                    [false, true, false] => (r#"{"why":"a garden","answer":"fine"}"#, "end_turn"),
+                    [true, false, false] => (r#"{"why":"a bank card","answer":"ask"}"#, "end_turn"),
+                    [false, false, true] => (r#"{"why":"","answer":"fine"}"#, "refusal"),
+                    _ => ("It is fine.", "end_turn"),
+                };
+                let result = if p.iter().all(|x| *x > 128) {
+                    json!({"type": "errored", "error": {"type": "error", "request_id": null, "error": {"type": "api_error", "message": "x"}}})
+                } else {
+                    json!({"type": "succeeded", "message": {"id": "m", "type": "message", "role": "assistant", "model": "x", "content": [{"type": "text", "text": text, "citations": null}],
+                        "stop_reason": stop, "stop_sequence": null, "usage": {"input_tokens": 1, "output_tokens": 1}}})
+                };
+                format!("{}\n", json!({"custom_id": q["custom_id"], "result": result}))
+            }).collect::<String>()
+        }));
+    let l = t._rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    t._rt.spawn(async move { axum::serve(l, r).await.unwrap() });
+    let mut cfg = (*t.app.cfg).clone();
+    (cfg.claude.key, cfg.claude.url) = ("test".into(), url);
+    let mut app = t.app.clone();
+    app.cfg = std::sync::Arc::new(cfg);
+    (app, s)
+}
+fn picture(q: &Value) -> image::DynamicImage {
+    use base64::Engine as _;
+    let d = q["params"]["messages"][0]["content"][0]["source"]["data"].as_str().unwrap();
+    image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(d).unwrap()).unwrap()
+}
+fn colour(rgb: [u8; 3], side: u32) -> Vec<u8> {
+    let mut b = std::io::Cursor::new(vec![]);
+    image::RgbImage::from_pixel(side, side / 2, image::Rgb(rgb)).write_to(&mut b, image::ImageFormat::Png).unwrap();
+    b.into_inner()
+}
+
+#[test]
+fn claude_looks_over_what_is_on_automatic_and_nothing_else() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    for (f, level) in [("m", "family"), ("hand", "family"), ("own", "personal")] {
+        maria.folder(f, level);
+    }
+    let see = |h: &str| dad.held(h).unwrap().by.as_deref() == Some("Maria");
+    let list = || review::list(&t.data, false).unwrap();
+    let (app, claude) = claude(&t);
+    let step = || t._rt.block_on(reliquary_server::claude::step(&app));
+    let asked = || claude.lock().unwrap().asked.iter().map(|b| b.len()).collect::<Vec<_>>();
+    let (green, red, blue, black, white) = ([0, 200, 0], [200, 0, 0], [0, 0, 200], [0, 0, 0], [250, 250, 250]);
+
+    let fine = maria.send("m", "Beach/a.png", &colour(green, 3000));
+    maria.see("m", "Beach/the same.png", &fine, 1);
+    let card = maria.send("m", "Beach/b.png", &colour(red, 40));
+    let refused = maria.send("m", "Beach/c.png", &colour(blue, 40));
+    let chatty = maria.send("m", "Beach/d.png", &colour(black, 40));
+    let trouble = maria.send("m", "Beach/e.png", &colour(white, 40));
+    let named = maria.send("m", "my bank card.png", &colour(green, 41));
+    let film = maria.send("m", "film.mp4", b"film");
+    let broken = maria.send("m", "broken.jpg", b"not a picture");
+    let hand = maria.send("hand", "a.png", &colour(green, 42));
+    let own = maria.send("own", "a.png", &colour(green, 43));
+    maria.see("m", "own too.png", &own, 1);
+
+    // as installed, nothing goes anywhere
+    step().unwrap();
+    assert!(asked().is_empty());
+    assert!(maria.says(0, 0).claude.is_empty());
+    assert!(review::redirect(&t.data, "Maria", "Folder own", true).is_err(), "what is only for her is nobody's to look over");
+    assert!(review::redirect(&t.data, "Maria", "Nowhere", true).unwrap_err().to_string().contains("Folder m"));
+
+    let said = review::redirect(&t.data, "Maria", "folder m", true).unwrap();
+    assert!(said.contains("goes to Anthropic") && said.contains("There is no key"), "{said}");
+    assert_eq!(maria.says(0, 0).claude, ["m"], "her app is told");
+    assert!(dad.says(0, 0).claude.is_empty());
+    let s = list();
+    assert!(s.contains("Claude looks at these first") && s.contains("On automatic, looked over by Claude: Maria, Folder m"), "{s}");
+
+    step().unwrap();
+    assert_eq!(asked(), [5], "each content once; not the telling name, the film, the broken one, by hand or her own");
+    {
+        let c = claude.lock().unwrap();
+        let all = serde_json::to_string(&c.asked).unwrap();
+        for word in ["Maria", "Beach", "Folder", "a.png", "Mike", &fine] {
+            assert!(!all.contains(word), "{word} went along");
+        }
+        assert!(c.asked[0].iter().all(|q| picture(q).width() <= 1024));
+        assert_eq!(c.asked[0][0]["params"]["model"], "claude-opus-5-6");
+    }
+    assert!(!see(&fine), "not before there is an answer");
+    step().unwrap();
+    assert!(see(&fine));
+    for (h, what) in [(&card, "card"), (&refused, "refused"), (&chatty, "chatty"), (&trouble, "trouble"), (&named, "named"), (&film, "film"), (&broken, "broken"), (&hand, "hand"), (&own, "own")] {
+        assert!(!see(h), "{what}");
+    }
+    let s = list();
+    assert!(s.contains("b.png  (Claude: a bank card)") && s.contains("c.png  (Claude gave no clear answer)") && s.contains("d.png  (Claude gave no clear answer)"), "{s}");
+    assert!(!s.contains("the same.png"), "{s}");
+    assert_eq!(claude.lock().unwrap().deleted, 1);
+    assert_eq!(asked(), [5, 1], "only its own trouble is asked about again");
+
+    // the same picture later is not paid for twice
+    db::set_mark(&db::open(&t.data).unwrap(), "claude-batch", "").unwrap();
+    db::open(&t.data).unwrap().execute("INSERT INTO verdicts VALUES(?1,0,'x',0)", [&trouble]).unwrap();
+    maria.folder("m2", "family");
+    review::redirect(&t.data, "Maria", "Folder m2", true).unwrap();
+    maria.see("m2", "again.png", &fine, 1);
+    step().unwrap();
+    assert_eq!(asked(), [5, 1]);
+    assert!(!list().contains("Folder m2:"), "{}", list());
+
+    // no answer is never a yes, and the organiser hears of it
+    claude.lock().unwrap().broken = true;
+    let new = maria.send("m", "new.png", &colour(green, 44));
+    assert!(step().is_err());
+    assert!(!see(&new));
+    assert!(admin::status(&t.data).unwrap().contains("CLAUDE COULD NOT BE ASKED"));
+    claude.lock().unwrap().broken = false;
+
+    // taken back while the question is out: the answer no longer decides
+    step().unwrap();
+    review::redirect(&t.data, "Maria", "Folder m", false).unwrap();
+    step().unwrap();
+    assert!(!see(&new) && see(&fine));
+    assert!(!admin::status(&t.data).unwrap().contains("CLAUDE"));
+
+    // a limit for the day
+    let mut few = app.clone();
+    let mut cfg = (*app.cfg).clone();
+    cfg.claude.most_a_day = asked().iter().sum::<usize>() as u64;
+    few.cfg = std::sync::Arc::new(cfg);
+    review::redirect(&t.data, "Maria", "Folder hand", true).unwrap();
+    let before = asked();
+    t._rt.block_on(reliquary_server::claude::step(&few)).unwrap();
+    assert_eq!(asked(), before);
+    assert!(!see(&hand));
+}
+
+#[test]
+fn claude_gets_iphone_pictures_too() {
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    maria.folder("m", "family");
+    let (from, to) = (t.data.join("x.png"), t.data.join("x.heic"));
+    std::fs::write(&from, colour([0, 200, 0], 1400)).unwrap();
+    if !std::process::Command::new("heif-enc").arg(&from).arg("-o").arg(&to).output().is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: needs libheif-examples, libheif-plugin-x265 and libheif-plugin-libde265");
+        return;
+    }
+    maria.send("m", "IMG_1.HEIC", &std::fs::read(&to).unwrap());
+    review::redirect(&t.data, "Maria", "Folder m", true).unwrap();
+    let (app, claude) = claude(&t);
+    t._rt.block_on(reliquary_server::claude::step(&app)).unwrap();
+    assert_eq!(picture(&claude.lock().unwrap().asked[0][0]).width(), 1024);
 }
 
 #[test]

@@ -10,7 +10,8 @@ RUN sed -i 's/, "crates\/client", "crates\/devbridge", "app\/src-tauri"\]/]/; /^
  && cargo build --release -p reliquary-server --bin reliquary
 
 FROM debian:trixie-slim
-RUN apt-get update -qq && apt-get install -y -qq ca-certificates nano tzdata >/dev/null && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update -qq && apt-get install -y -qq ca-certificates nano tzdata \
+    libheif-examples libheif-plugin-libde265 libheif-plugin-dav1d >/dev/null && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 8460 --home /var/lib/reliquary --shell /usr/sbin/nologin reliquary && install -d -o reliquary /var/lib/reliquary
 COPY --from=build /src/target/release/reliquary /usr/local/bin/reliquary
 USER reliquary

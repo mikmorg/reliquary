@@ -94,6 +94,10 @@ enum ReviewCmd {
     Show { numbers: Vec<String> },
     /// Keep these batches between the person and you
     Keep { numbers: Vec<String> },
+    /// Let Claude look over the pictures of one collection, now and from now on
+    Auto { name: String, folder: String },
+    /// Look over one collection yourself again
+    ByHand { name: String, folder: String },
     /// What you kept, in case you change your mind
     Kept,
 }
@@ -130,6 +134,8 @@ fn run(cli: Cli) -> Result<String> {
                 Cmd::Review { what } => match what {
                     None => review::list(d, false),
                     Some(ReviewCmd::Kept) => review::list(d, true),
+                    Some(ReviewCmd::Auto { name, folder }) => review::redirect(d, &name, &folder, true),
+                    Some(ReviewCmd::ByHand { name, folder }) => review::redirect(d, &name, &folder, false),
                     Some(ReviewCmd::Look { number, to }) => review::look(d, number, &to),
                     Some(ReviewCmd::Show { numbers }) => review::decide(d, &numbers, true),
                     Some(ReviewCmd::Keep { numbers }) => review::decide(d, &numbers, false),

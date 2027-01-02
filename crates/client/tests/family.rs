@@ -2354,3 +2354,24 @@ fn telling_names_are_asked_about_before_the_yes() {
     fs::rename(pc.root.join("Documents/passwords.txt"), pc.root.join("Documents/old.txt")).unwrap();
     pc.folder(&docs, "the move to be noticed", |f| f["already"] == 1 && f["gone"] == 1 && f["pending"] == 0 && f["checking"] == 0);
 }
+
+#[test]
+fn a_person_is_told_when_claude_looks_at_their_pictures() {
+    let h = Home::new();
+    let pc = h.joined("Maria");
+    pc.write("Pictures/a.jpg", b"a");
+    let pics = pc.add("Pictures", "family");
+    pc.folder(&pics, "its report", |f| f["phase"] == 1 && f["claude"] == false);
+    let r = pc.ok("report", json!({"id": pics}));
+    pc.ok("accept", json!({"id": pics, "as_of": r["as_of"], "expect": r["add"]}));
+    pc.folder(&pics, "it to be safe", |f| f["already"] == 1);
+    while pc.e.as_ref().unwrap().take_notice().is_some() {}
+    review::redirect(&h.data, "Maria", "Pictures", true).unwrap();
+    pc.folder(&pics, "her app to know", |f| f["claude"] == true);
+    assert_eq!(pc.ok("report", json!({"id": pics}))["claude"], true);
+    let n = pc.e.as_ref().unwrap().take_notice().unwrap();
+    assert!(n.contains("now lets Claude, a service on the internet, look over the pictures in Pictures"), "{n}");
+    review::redirect(&h.data, "Maria", "Pictures", false).unwrap();
+    pc.folder(&pics, "her app to know again", |f| f["claude"] == false);
+    assert!(pc.e.as_ref().unwrap().take_notice().is_none(), "nothing leaves any more: nothing to tell");
+}

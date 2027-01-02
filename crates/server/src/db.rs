@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS blobs(
 CREATE TABLE IF NOT EXISTS folders(
   id TEXT PRIMARY KEY, person INTEGER NOT NULL REFERENCES persons(id), computer INTEGER NOT NULL, name TEXT NOT NULL,
   path TEXT NOT NULL, level TEXT NOT NULL, stopped INTEGER NOT NULL DEFAULT 0, settings TEXT NOT NULL DEFAULT '{}',
-  created INTEGER NOT NULL);
+  created INTEGER NOT NULL, automatic INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sightings(
   id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL,
   path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, seen_at INTEGER NOT NULL,
@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS requests(
 CREATE TABLE IF NOT EXISTS reviews(
   id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, folder TEXT NOT NULL, sub TEXT NOT NULL, doubt INTEGER NOT NULL,
   ids TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS verdicts(hash TEXT PRIMARY KEY, fine INTEGER NOT NULL, why TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS purges(hash TEXT PRIMARY KEY, after INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS uploads(
   id TEXT PRIMARY KEY, computer INTEGER NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, created INTEGER NOT NULL);
@@ -62,11 +63,13 @@ pub fn open(data: &Path) -> Result<Connection> {
     // `shown` says whether the family may see what is kept for it: 1 yes, 0 no,
     // and nothing while it waits to be looked over. What an older version took
     // in waits too.
-    let new: bool = c.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('sightings') WHERE name='shown')", [], |r| r.get(0))?;
-    if new && let Err(e) = c.execute("ALTER TABLE sightings ADD COLUMN shown INTEGER", []) {
-        // the service and the command may both have been first
-        if !e.to_string().contains("duplicate column") {
-            return Err(e.into());
+    for (table, column, kind) in [("sightings", "shown", "INTEGER"), ("folders", "automatic", "INTEGER NOT NULL DEFAULT 0")] {
+        let new: bool = c.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)", [table, column], |r| r.get(0))?;
+        if new && let Err(e) = c.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []) {
+            // the service and the command may both have been first
+            if !e.to_string().contains("duplicate column") {
+                return Err(e.into());
+            }
         }
     }
     c.execute_batch("CREATE INDEX IF NOT EXISTS sightings_waiting ON sightings(seen_at) WHERE level='family' AND removed IS NULL AND shown IS NULL")?;

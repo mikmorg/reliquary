@@ -874,6 +874,17 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     if index::get::<String>(c, "mine_rev")?.as_ref() != Some(&a.mine_rev) {
         refresh_mine(e, &net, c)?;
     }
+    // a person is told before the next report when a service on the internet looks at their pictures
+    let known: Vec<String> = index::get(c, "claude")?.unwrap_or_default();
+    if known != a.claude {
+        let new: Vec<String> = index::folders(c)?.into_iter().filter(|f| a.claude.contains(&f.id) && !known.contains(&f.id)).map(|f| f.name).collect();
+        if !new.is_empty() {
+            index::notice(c, "claude", &format!(
+                "{} now lets Claude, a service on the internet, look over the pictures in {} before the family can see them. It gets small copies, without your name.",
+                a.organiser, new.join(" and ")))?;
+        }
+        index::put(c, "claude", &a.claude)?;
+    }
     // what became of requests
     let mut handled: Vec<i64> = index::get(c, "handled")?.unwrap_or_default();
     let mut asked: Vec<i64> = vec![];
@@ -1941,6 +1952,10 @@ fn relocate(e: &Inner, c: &mut Connection, id: &str, to: &Path) -> Result<Value>
     Ok(json!(name))
 }
 
+fn by_claude(c: &Connection, id: &str) -> Result<bool> {
+    Ok(index::get::<Vec<String>>(c, "claude")?.unwrap_or_default().iter().any(|f| f == id))
+}
+
 fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
     let f = index::folder(c, id)?;
     let n = e.counts(c)?.remove(id).unwrap_or_default();
@@ -1983,7 +1998,7 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
         .optional()?;
     let secs = send::speed().map(|s| n.add_bytes / s.max(1));
     Ok(json!({
-        "id": f.id, "name": f.name, "level": f.level, "phase": f.phase, "auto": f.auto, "already": n.already, "by": by, "add": n.add - n.queued, "queued": n.queued,
+        "id": f.id, "name": f.name, "level": f.level, "claude": by_claude(c, &f.id)?, "phase": f.phase, "auto": f.auto, "already": n.already, "by": by, "add": n.add - n.queued, "queued": n.queued,
         "add_bytes": n.add_bytes, "secs": secs.unwrap_or(n.add_bytes / 1_250_000), "measured": secs.is_some(), "held": n.held, "skipped": n.skipped,
         "changed": es.iter().filter(|x| x.changed && x.tick == Tick::Go).count(), "often": often,
         "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking.saturating_sub(often.len() as u64), "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
@@ -2082,6 +2097,7 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     let getting: (i64, i64) = c.query_row("SELECT COALESCE(SUM(state<>0),0),COUNT(*) FROM getting", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     // per folder, in the same order: how many wait, whether they are few, how many are on their way
     let mut each: Vec<(u64, bool, u64)> = vec![];
+    let claude: Vec<String> = index::get(c, "claude")?.unwrap_or_default();
     let fs: Vec<Value> = folders
         .iter()
         .map(|f| {
@@ -2118,7 +2134,7 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
             each.push((pending, few, x.queued));
             json!({
                 "few": few, "waiting_since": waiting_since,
-                "id": f.id, "name": f.name, "path": f.path, "level": f.level, "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
+                "id": f.id, "name": f.name, "path": f.path, "level": f.level, "claude": claude.contains(&f.id), "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
                 "already": x.already, "gone": x.gone, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking, "fresh": x.fresh + put,
                 "sending": (x.queued > 0).then(|| json!({"done": done, "total": batch})), "looking": look, "asked_personal": f.asked_personal,
             })

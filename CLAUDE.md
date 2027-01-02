@@ -50,6 +50,7 @@ Each has a test; do not weaken one to make a change fit.
 - A folder that cannot be reached is "not connected", never "everything was deleted".
 - Held-back names never reach the server.
 - Nothing kept for the family is shown to another relative before it was looked over (`review.rs`): whatever shows one person something of another's asks for `level='family' AND shown=1`.
+- Claude (`claude.rs`) is shown only pictures for the family in folders the organiser put on automatic, without a name or whose they are, and only when their names suggest nothing private. Only a clear "fine" lets one through; everything else waits for the organiser. The person's app says that it happens.
 - "Everything you added is safe" is never said while something is new and not yet looked at.
 - The first yes to a folder never takes along things whose names suggest something private without asking about them by name.
 - A removal the organiser agreed to covers the same folder on all of that person's computers, and nothing else.

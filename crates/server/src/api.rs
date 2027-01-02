@@ -156,6 +156,7 @@ pub fn router(app: App) -> Router {
 
 pub async fn serve(app: App, listener: tokio::net::TcpListener) -> anyhow::Result<()> {
     tokio::spawn(crate::jobs::run(app.clone()));
+    tokio::spawn(crate::claude::run(app.clone()));
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async {
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
@@ -488,7 +489,9 @@ async fn checkin(State(app): State<App>, h: HeaderMap, Json(s): Json<CheckIn>) -
             })?
             .collect::<Result<_, _>>()?
     };
+    let claude = c.prepare("SELECT id FROM folders WHERE person=?1 AND automatic=1 AND level='family'")?.query_map([w.person], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(Json(CheckedIn {
+        claude,
         mine_rev: mine_rev(&c, w.person)?,
         person: w.name,
         organiser: app.cfg.organiser.clone(),

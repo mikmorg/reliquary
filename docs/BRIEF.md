@@ -93,7 +93,9 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 
 - On 2026-12-27 the owner said "make all of your recommended improvements"; the eleven are listed in `docs/CLIENT.md`, under "After the first relative tried it".
 
-- On 2027-01-01 the owner agreed to four changes that came out of the simulated relatives (`docs/SIMULATION.md`), and asked: "I think we should have all of their uploads go to a staging area at first before they are published so I can either personally or automatically review and moderate, and ensure they didn't accidentally upload private information". Built as `reliquary review`. The owner has not yet said whether it should be by hand or automatic; it is by hand until the setting is changed.
+- On 2027-01-01 the owner agreed to four changes that came out of the simulated relatives (`docs/SIMULATION.md`), and asked: "I think we should have all of their uploads go to a staging area at first before they are published so I can either personally or automatically review and moderate, and ensure they didn't accidentally upload private information". Built as `reliquary review`.
+
+- On 2027-01-02 the owner decided how: "Manual by default but I should be able to redirect collections to automatic", and "Automatic should use Claude api". Built as `reliquary review auto`, for one folder of one person at a time. It sends small copies of pictures to Anthropic, and the relative's app says so.
 
 ## Still open
 

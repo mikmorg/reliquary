@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod api;
+pub mod claude;
 pub mod config;
 pub mod db;
 pub mod jobs;

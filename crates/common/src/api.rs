@@ -91,6 +91,9 @@ pub struct CheckedIn {
     /// Changes whenever this person's list of kept things changes.
     pub mine_rev: String,
     pub requests: Vec<RequestState>,
+    /// The folders whose pictures Claude, a service on the internet, looks over.
+    #[serde(default)]
+    pub claude: Vec<String>,
     /// One line that says how to reach the organiser, or empty.
     #[serde(default)]
     pub contact: String,

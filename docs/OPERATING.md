@@ -133,13 +133,31 @@ reliquary review kept                     # what you kept, to change your mind
 
 With Docker, use `--to /var/lib/reliquary/look` and find the copies in `$RELIQUARY_DIR/look`.
 
-- **By hand or automatic:** `review` in `reliquary.toml`. `"by-hand"` (as installed): you decide about everything. `"automatic"`: after `review_days` (3) the server lets through pictures, videos and sound with nothing telling about their name, once a day, and the rest waits for you. Restart the server after changing it.
-- **What counts as telling:** a name with a word like "private", "bank" or "passport", anything that is not a picture, video or sound, scans and screenshots, and a file the same person keeps to themselves elsewhere. **Nobody looks at what a picture shows.** A private photo called `IMG_2041.jpg` in an ordinary folder passes the automatic review. Only looking finds that one.
+- **What gets a remark:** a name with a word like "private", "bank" or "passport", anything that is not a picture, video or sound, scans and screenshots, and a file the same person keeps to themselves elsewhere. This goes by names. What a picture shows, only looking can tell: yours, or Claude's.
 - **A number stands for exactly what was listed.** What arrives afterwards gets a number of its own. A file that was only renamed keeps your decision.
 - **Keeping is not deleting, and the person is not told.** Tell them yourself. If they want it gone altogether, they ask for its removal in the app.
 - The daily email mentions what waits, at most once a week; `reliquary status` always does.
 - There is no place yet where the family can look at each other's things. Until there is, all that depends on this is whether a report says "some were added by Maria".
 - After an update from a version without this, everything already kept for the family waits once.
+
+### Letting Claude look over a collection
+
+Everything is looked over by hand unless you say otherwise, one collection at a time:
+
+```
+reliquary review auto "Maria" "Pictures"      # Claude looks over the pictures, those waiting now included
+reliquary review by-hand "Maria" "Pictures"   # you do it again; what the family may already see stays so
+```
+
+A collection is one folder a relative looks after. If they have a folder of that name on two computers, both are meant. `reliquary review` lists at its end what is on automatic.
+
+- **What you need:** a key from https://platform.claude.com, in `reliquary.toml` under `[claude]` as `key = "…"`, or in the environment as `ANTHROPIC_API_KEY`. Restart the server afterwards. Without a key these pictures only wait. An installation from before this has no `[claude]` in its file: add the line `[claude]` with the key under it, at the end.
+- **What happens:** a picture Claude finds fine is let through. One it is unsure of waits for you with its reason, such as "(Claude: a bank card)". So does everything when Claude gives no clear answer, declines, or cannot be reached; `reliquary status` and the daily email say when it cannot. An answer usually comes within the hour, at most within a day.
+- **What stays with you, also on automatic:** everything with a remark by its name (it is not sent), videos and sound, and pictures in a format Claude cannot be shown, such as a camera's raw files. iPhone pictures (HEIC) need the package `libheif-examples`; the Docker image has it.
+- **What leaves your house:** a copy of each picture, at most 1,024 pixels wide or high, without its name, without the date and place the camera wrote into it, and without saying whose it is. It goes to Anthropic, the company behind Claude. The server deletes the request there as soon as it has the answers, but Anthropic can keep what it was sent for longer: with the model set here, 30 days. Read their terms before you switch this on. Nothing from a collection you look over by hand goes there, and nothing that is only between a person and you.
+- **The relative is told.** Their app says once that Claude looks over that folder, and says so on the folder, in its report and under "Who can see my things?". It cannot ask them first, so tell them yourself before you switch it on.
+- **What it costs:** by an estimate, not a measurement, about half a US cent for a picture, so some 50 dollars for the first 10,000. `most_a_day` (500) limits how many go out in a day; the rest follow on the next days. The same picture is never paid for twice. `model` names the model; a smaller one costs much less and judges less well. Set a spending limit at Anthropic as well.
+- **It makes mistakes.** Nobody has yet measured how many with a family's pictures. Look through some of what it let through in the beginning: `reliquary get` copies them out.
 
 ### Good to know
 

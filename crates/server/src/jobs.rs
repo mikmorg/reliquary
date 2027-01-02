@@ -204,17 +204,13 @@ fn look(app: &App, c: &mut Connection) -> Result<()> {
     stuck(app, c, t)
 }
 
-/// Let through what may be, and say what waits for the organiser.
-fn review(app: &App, c: &mut Connection) -> Result<()> {
-    if app.cfg.review == crate::config::Review::Automatic {
-        crate::review::by_itself(c, now() - app.cfg.review_days * DAY)?;
-    }
-    let (n, doubt) = crate::review::waiting(c)?;
-    let ask = if app.cfg.review == crate::config::Review::Automatic { doubt } else { n };
-    if ask > 0 {
+/// Say what waits for the organiser.
+fn review(_: &App, c: &mut Connection) -> Result<()> {
+    let w = crate::review::waiting(c)?;
+    if w.you > 0 {
         db::news(c, "review", false, 7 * DAY, &format!(
             "{} kept for the whole family {} for you to look over{}. Until then only you and whoever added them can see them. To begin: reliquary review",
-            items(n), if n == 1 { "waits" } else { "wait" }, crate::review::of_which(doubt)))?;
+            items(w.you), if w.you == 1 { "waits" } else { "wait" }, crate::review::of_which(w.doubt)))?;
     }
     Ok(())
 }

@@ -37,8 +37,8 @@ pub fn init(data: &Path, url: &str, organiser: &str) -> Result<String> {
         "# One line that tells relatives how to reach you when they are stuck. It is shown on their\n# invitation page and in the app. For example: \"Call Mike on 01632 960123\"\ncontact = \"\"",
     );
     text = text.replace(
-        "review = ",
-        "# What relatives keep for the whole family waits until it has been looked over. \"by-hand\": you\n# decide about everything, with: reliquary review. \"automatic\": after review_days the server lets\n# through what looks harmless, and only the rest waits for you.\nreview = ",
+        "[claude]",
+        "# Claude, a service of Anthropic on the internet, looks over the pictures of the collections you\n# put on automatic with: reliquary review auto \"Name\" \"Folder\". Nothing goes there otherwise.\n# It needs a key from https://platform.claude.com and costs a little for each picture.\n[claude]",
     );
     text.push_str(
         "\n# Emails to you. Remove the # signs and fill in your mail provider's details,\n# then try it with: reliquary test-mail\n#[mail]\n#to = \"you@example.org\"\n#from = \"reliquary@example.org\"\n#host = \"smtp.example.org\"\n#port = 587\n#security = \"starttls\"\n#user = \"\"\n#password = \"\"\n",
@@ -69,7 +69,7 @@ fn day(ts: i64) -> String {
     chrono::Local.timestamp_opt(ts, 0).single().map(|d| d.format("%-d %B").to_string()).unwrap_or_default()
 }
 
-fn person(c: &Connection, name: &str) -> Result<(i64, String)> {
+pub(crate) fn person(c: &Connection, name: &str) -> Result<(i64, String)> {
     c.query_row("SELECT id,name FROM persons WHERE name=?1", [name.trim()], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.with_context(|| {
         let all: Vec<String> = c
             .prepare("SELECT name FROM persons ORDER BY name")
@@ -238,7 +238,7 @@ pub fn yes(data: &Path, id: i64) -> Result<String> {
             s
         }
         "personal" => {
-            tx.execute("UPDATE folders SET level='personal' WHERE id=?1", [&folder])?;
+            tx.execute("UPDATE folders SET level='personal', automatic=0 WHERE id=?1", [&folder])?;
             tx.execute("UPDATE sightings SET level='personal', shown=NULL WHERE folder=?1", [&folder])?;
             format!("Done. Only {name} and you can see it now.\n")
         }
@@ -358,10 +358,7 @@ pub fn status(data: &Path) -> Result<String> {
     if open > 0 {
         let _ = writeln!(s, "{open} waiting for your decision. See: reliquary todo");
     }
-    let waits = crate::review::waiting(&c)?;
-    if waits.0 > 0 {
-        let _ = writeln!(s, "{} kept for the whole family {} to be looked over{}. See: reliquary review", items(waits.0), if waits.0 == 1 { "waits" } else { "wait" }, crate::review::of_which(waits.1));
-    }
+    s.push_str(&crate::review::in_short(&c)?);
     let troubles = crate::jobs::troubles(&c)?;
     if !troubles.is_empty() {
         s.push_str("\nNEEDS ATTENTION. The server could not do all of its own work:\n");
