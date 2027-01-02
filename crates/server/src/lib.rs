@@ -8,6 +8,8 @@ pub mod config;
 pub mod db;
 pub mod jobs;
 pub mod mail;
+pub mod page;
+pub mod pictures;
 pub mod review;
 pub mod store;
 pub mod warnings;

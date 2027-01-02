@@ -437,8 +437,8 @@ try {
   await m.h('Our family archive');
   put(path.join(maria, 'Desktop/Family archive.lnk'), 'a shortcut');
   await until('the icon on the desktop to be seen', async () => (await status()).desktop_icon);
-  await m.page.waitForTimeout(700);
-  await m.page.evaluate(() => window.closing());
+  // the window asks for the state every so often, and not at once
+  await m.page.waitForFunction(() => { window.closing(); return document.body.innerText.includes('double-click Family archive'); }, null, { polling: 300 });
   await m.has('To open it again, double-click Family archive on your desktop.');
   await m.has('Its small picture near the clock opens it too.');
   await m.shot('17i-closing');
@@ -607,7 +607,41 @@ try {
   await m.has('5 items held back');
   assert.equal((await fold('Pictures')).held, 5, 'and one from before');
   await m.shot('27a-safe');
-  admin('review', 'show', admin('review').match(/^ +(\d+)  Maria, Pictures\/Garden/m)[1]);
+  // the organiser looks them over on a page of their own, which writes the command
+  const garden = admin('review').match(/^ +(\d+)  Maria, Pictures\/Garden/m)[1];
+  const look = path.join(data, 'look');
+  admin('review', 'look', garden, '--to', look);
+  const around = await browser.newContext({ viewport: m.page.viewportSize() });
+  const o = await around.newPage();
+  const asked = [];
+  o.on('request', (r) => asked.push(r.url()));
+  o.on('pageerror', (e) => asked.push(`failed: ${e}`));
+  o.on('console', (e) => e.type() === 'error' && asked.push(`failed: ${e.text()}`));
+  await o.goto(`file://${look}/index.html`);
+  const boxes = await o.locator('li input').count();
+  assert.ok(boxes > 3);
+  await o.waitForFunction(() => document.querySelector('li img')?.naturalWidth > 0);
+  const written = () => o.locator('#do').innerText();
+  assert.equal(await written(), `reliquary review show ${garden}`);
+  for (const i of [0, 1, 3]) await o.locator('li label').nth(i).click();
+  assert.equal(await written(), `reliquary review keep ${garden} --only 1-2,4\nreliquary review show ${garden}`);
+  if (shots) await o.screenshot({ path: path.join(shots, `${wide ? 'wide' : 'narrow'}-27b-look.png`) });
+  assert.deepEqual(asked.filter((u) => !u.startsWith(`file://${look}/`)), [], 'the page asks nobody for anything');
+  // leaving the page and coming back: the ticks and the command still agree
+  await o.goto(`file://${look}/small/1.jpg`);
+  await o.goBack();
+  const ticked = await o.locator('li input:checked').count();
+  assert.ok((await written()).startsWith(ticked ? `reliquary review keep ${garden} --only 1-2,4` : `reliquary review show ${garden}`), `${ticked} ticked: ${await written()}`);
+  // a page with a part of the batch says so in what it writes
+  admin('review', 'look', garden, '--to', `${look}2`, '--only', '2-4', '--small');
+  await o.goto(`file://${look}2/index.html`);
+  await o.locator('li label').first().click();
+  assert.equal(await written(), `reliquary review keep ${garden} --only 2\nreliquary review show ${garden} --only 3-4 --undecided`);
+  await around.close();
+  const [one, two] = [`keep ${garden} --only 1-2,4`, `show ${garden}`].map((c) => admin('review', ...c.split(' ')));
+  assert.match(one, /Only Maria and you can see 3 items/);
+  assert.match(two, new RegExp(`may see ${boxes - 3} items`));
+  assert.match(admin('review', 'kept'), /Maria, Pictures\/Garden: 3 items/);
 
   // a drive that is put off for later: the first line still does not say that
   // everything is safe, and says so again when it goes missing another time

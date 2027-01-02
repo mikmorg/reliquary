@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS folders(
 CREATE TABLE IF NOT EXISTS sightings(
   id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL,
   path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, seen_at INTEGER NOT NULL,
-  level TEXT NOT NULL, removed INTEGER, shown INTEGER, alone INTEGER NOT NULL DEFAULT 0, UNIQUE(computer, folder, path, hash));
+  level TEXT NOT NULL, removed INTEGER, shown INTEGER, alone INTEGER NOT NULL DEFAULT 0,
+  decided INTEGER, UNIQUE(computer, folder, path, hash));
 CREATE INDEX IF NOT EXISTS sightings_hash ON sightings(hash, person, removed);
 CREATE INDEX IF NOT EXISTS sightings_person ON sightings(person, id);
 CREATE TABLE IF NOT EXISTS reports(
@@ -64,17 +65,47 @@ pub fn open(data: &Path) -> Result<Connection> {
     // `shown` says whether the family may see what is kept for it: 1 yes, 0 no,
     // and nothing while it waits to be looked over. What an older version took
     // in waits too.
-    for (table, column, kind) in [("sightings", "shown", "INTEGER"), ("folders", "automatic", "INTEGER NOT NULL DEFAULT 0"), ("sightings", "alone", "INTEGER NOT NULL DEFAULT 0")] {
+    // `decided` says who settled that: the number of the organiser's batch, the
+    // same below zero when a picture was named by itself, and 0 for Claude.
+    // The same content of one person is decided about once, wherever it is.
+    for (table, column, kind) in [("sightings", "shown", "INTEGER"), ("folders", "automatic", "INTEGER NOT NULL DEFAULT 0"), ("sightings", "alone", "INTEGER NOT NULL DEFAULT 0"), ("sightings", "decided", "INTEGER")] {
         let new: bool = c.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)", [table, column], |r| r.get(0))?;
-        if new && let Err(e) = c.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []) {
-            // the service and the command may both have been first
-            if !e.to_string().contains("duplicate column") {
-                return Err(e.into());
-            }
+        if !new {
+            continue;
         }
+        let tx = c.transaction()?;
+        match tx.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []) {
+            // What was decided before this was written down. Which word kept
+            // something cannot be told any more: to show that, it has to be named.
+            Ok(_) if column == "decided" => {
+                tx.execute(
+                    "UPDATE sightings SET decided=x.n FROM (SELECT max(r.id) n,j.value i FROM reviews r,json_each(r.ids) j WHERE r.doubt=3 GROUP BY j.value) x
+                     WHERE sightings.id=x.i AND shown=1",
+                    [],
+                )?;
+                one_decision(&tx)?;
+            }
+            // the service and the command may both have been first
+            Err(e) if !e.to_string().contains("duplicate column") => return Err(e.into()),
+            _ => {}
+        }
+        tx.commit()?;
     }
     c.execute_batch("CREATE INDEX IF NOT EXISTS sightings_waiting ON sightings(seen_at) WHERE level='family' AND removed IS NULL AND shown IS NULL")?;
     Ok(c)
+}
+
+/// Puts right what an older version wrote: it did not say what it let through
+/// for Claude, and kept something in one folder only, while the family could
+/// see the same in another.
+pub fn one_decision(c: &Connection) -> Result<()> {
+    c.execute("UPDATE sightings SET decided=0 WHERE decided IS NULL AND shown=1 AND hash IN (SELECT hash FROM verdicts WHERE fine=1)", [])?;
+    c.execute(
+        "UPDATE sightings SET shown=0,decided=(SELECT decided FROM sightings t WHERE t.hash=sightings.hash AND t.person=sightings.person AND t.shown=0 ORDER BY decided LIMIT 1)
+         WHERE shown IS NOT 0 AND (person,hash) IN (SELECT person,hash FROM sightings WHERE shown=0)",
+        [],
+    )?;
+    Ok(())
 }
 
 pub fn mark(c: &Connection, key: &str) -> Result<Option<String>> {

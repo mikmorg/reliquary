@@ -239,7 +239,8 @@ pub fn yes(data: &Path, id: i64) -> Result<String> {
         }
         "personal" => {
             tx.execute("UPDATE folders SET level='personal', automatic=0 WHERE id=?1", [&folder])?;
-            tx.execute("UPDATE sightings SET level='personal', shown=NULL WHERE folder=?1", [&folder])?;
+            // if it is opened again, it is looked over again; what you kept stays so
+            tx.execute("UPDATE sightings SET level='personal', decided=CASE WHEN shown=0 THEN decided END, shown=CASE WHEN shown=0 THEN 0 END WHERE folder=?1", [&folder])?;
             format!("Done. Only {name} and you can see it now.\n")
         }
         _ => {

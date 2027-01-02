@@ -125,16 +125,26 @@ What relatives keep "for the whole family" waits for you before any other relati
 
 ```
 reliquary review                          # numbered batches, those with a telling name or kind first
-reliquary review look 4 --to /tmp/look    # copies of batch 4, to look at; delete the folder afterwards
+reliquary review look 4 --to /tmp/look    # a page to look batch 4 over on, and copies; delete the folder afterwards
 reliquary review show 4                   # the family may see it ("show harmless": every batch without a remark)
 reliquary review keep 5                   # it stays between that person and you
+reliquary review keep 4 --only 3,7-9      # only these things in batch 4 do; the others still wait
 reliquary review kept                     # what you kept, to change your mind
 ```
 
-With Docker, use `--to /var/lib/reliquary/look` and find the copies in `$RELIQUARY_DIR/look`.
+**Looking:** open `index.html` in that folder with a browser. It shows a small picture of each thing with its place in the batch. Tick what should not be for everyone, and the page writes the commands for you at the bottom: first `keep … --only …`, then `show …` for the rest. The page decides nothing by itself and asks nobody on the internet for anything. Press a picture to see it in full; films open the same way. For a large batch, or to carry the folder to another computer, `--small` leaves the full copies out, and `--only 1-200` takes a part at a time.
+
+With Docker, use `--to /var/lib/reliquary/look`. Only the archive itself may read what it writes there, so take the folder out to look at it:
+
+```
+sudo cp -r "$RELIQUARY_DIR/look" ~/look && sudo chown -R "$USER" ~/look    # then open ~/look/index.html
+sudo rm -r "$RELIQUARY_DIR/look" ~/look                                     # when you have looked
+```
 
 - **What gets a remark:** a name with a word like "private", "bank" or "passport", anything that is not a picture, video or sound, scans and screenshots, and a file the same person keeps to themselves elsewhere. This goes by names. What a picture shows, only looking can tell: yours, or Claude's.
-- **A number stands for exactly what was listed.** What arrives afterwards gets a number of its own. A file that was only renamed keeps your decision.
+- **A number stands for exactly what was listed,** and each thing in it keeps its place. When something new arrives, the batch gets a new number, so nothing you have not seen goes along. A file that was only renamed keeps your decision. Where a page shows only part of a batch, its `show` for the rest ends in `--undecided`: it leaves alone what you have decided since. What you ticked is named by you, and changes whatever was decided before; so make a new page rather than use an old one.
+- **What you decided about a single thing stays** when you decide about the rest of its batch, and when you take that back. Only naming it again changes it: `reliquary review show 4 --only 3`. You can also show it from the list of `reliquary review kept`.
+- **Keeping something keeps it everywhere that person added it:** under another name, in another folder, on another computer, and also if it turns up there later or comes back after a removal. Taking a `keep` back, or showing one of them, goes for all of them too. If somebody else added the same and the family may see theirs, `keep` says so.
 - **Keeping is not deleting, and the person is not told.** Tell them yourself. If they want it gone altogether, they ask for its removal in the app.
 - The daily email mentions what waits, at most once a week; `reliquary status` always does.
 - There is no place yet where the family can look at each other's things. Until there is, all that depends on this is whether a report says "some were added by Maria".
@@ -158,7 +168,7 @@ A collection is one folder a relative looks after. If they have a folder of that
 - **The relative is told.** Their app says once that Claude looks over that folder, and says so on the folder, in its report and under "Who can see my things?". It cannot ask them first, so tell them yourself before you switch it on.
 - **The relative can say no.** In their app they can choose that only you look over a folder, a folder inside it or a single file. Those are never sent, wherever else the same picture is, and wait for you with the remark "its owner asked that only you look at it". You cannot override it; only they can take it back.
 - **What it costs:** by an estimate, not a measurement, about half a US cent for a picture, so some 50 dollars for the first 10,000. `most_a_day` (500) limits how many go out in a day; the rest follow on the next days. The same picture is never paid for twice. `model` names the model; a smaller one costs much less and judges less well. Set a spending limit at Anthropic as well.
-- **It makes mistakes.** Nobody has yet measured how many with a family's pictures. Look through some of what it let through in the beginning: `reliquary get` copies them out.
+- **It makes mistakes.** Nobody has yet measured how many with a family's pictures. `reliquary review by-claude` lists what it let through and you have not looked at, in numbered batches like the others. Look at them in the beginning, take back what should not be there (`keep 9 --only 3`), and say `show 9` when a batch is fine: then it is not listed any more. What you took back is not let through again. `reliquary status` says how many there are.
 
 ### Good to know
 

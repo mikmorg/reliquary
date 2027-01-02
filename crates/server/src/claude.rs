@@ -9,16 +9,15 @@
 
 use crate::api::App;
 use crate::config::Config;
-use crate::{db, now, review};
+use crate::{db, now, pictures, review};
 use anthropic::types::messages::batches::{BatchCreateRequest, BatchCreateRequestParams, MessageBatchProcessingStatus, MessageBatchResult};
 use anthropic::types::messages::{
     Base64ImageSourceMediaType, ContentBlockParam, EffortLevel, ImageBlockParam, JsonOutputFormat, MessageParam, OutputConfig, StopReason,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use rusqlite::{Connection, params};
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::Path;
 use std::time::Duration;
 
 /// Pictures in one batch. Small enough for the memory of a small server.
@@ -147,8 +146,8 @@ async fn work(app: &App) -> Result<()> {
         let today = now() / DAY;
         let used = db::mark(&c, "claude-day")?.and_then(|m| m.split_once(' ').and_then(|(d, n)| (d.parse() == Ok(today)).then(|| n.parse().ok())?)).unwrap_or(0u64);
         let mut requests = vec![];
-        for (row, hash, path) in review::for_claude(&c, cfg.claude.most_a_day.saturating_sub(used).min(BATCH))? {
-            match small(&a.store.blob(&hash), &path) {
+        for (row, hash) in review::for_claude(&c, cfg.claude.most_a_day.saturating_sub(used).min(BATCH))? {
+            match pictures::small(&a.store.blob(&hash), SIDE, 80, pictures::MOST) {
                 Ok(jpeg) => requests.push((row, ask(&cfg.claude.model, row, jpeg))),
                 Err(_) => {
                     c.execute("INSERT OR REPLACE INTO verdicts VALUES(?1,0,'a picture of a kind that Claude cannot be shown',?2)", params![hash, now()])?;
@@ -199,43 +198,6 @@ fn read(whole: bool, text: &str) -> Option<(bool, String)> {
         Some("ask") if whole && !why.trim().is_empty() => (false, format!("Claude: {}", why.trim())),
         _ => (false, "Claude gave no clear answer".into()),
     })
-}
-
-/// The picture as it is sent: small, and without what the camera wrote into
-/// it, such as the place.
-fn small(blob: &Path, name: &str) -> Result<Vec<u8>> {
-    let heic = matches!(reliquary_common::kinds::ext(name).as_str(), "heic" | "heif" | "avif");
-    let dir = heic.then(|| unpack_heic(blob)).transpose()?;
-    let from = dir.as_ref().map_or(blob.to_path_buf(), |d| d.0.join("out.jpg"));
-    let mut r = image::ImageReader::open(&from)?.with_guessed_format()?;
-    let mut most = image::Limits::default();
-    most.max_alloc = Some(1 << 30);
-    r.limits(most);
-    let p = r.decode()?;
-    let p = if p.width().max(p.height()) > SIDE { p.thumbnail(SIDE, SIDE) } else { p };
-    let mut out = vec![];
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&p.to_rgb8())?;
-    Ok(out)
-}
-
-struct Gone(std::path::PathBuf);
-impl Drop for Gone {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-/// Most iPhones write HEIC, which needs a program of its own (the package
-/// libheif-examples; it is in the Docker image).
-fn unpack_heic(blob: &Path) -> Result<Gone> {
-    let dir = Gone(std::env::temp_dir().join(format!("reliquary-{:016x}", rand::random::<u64>())));
-    std::fs::create_dir(&dir.0)?;
-    for program in ["heif-dec", "heif-convert"] {
-        let r = std::process::Command::new(program).arg("-q").arg("80").arg(blob).arg(dir.0.join("out.jpg")).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-        if r.is_ok_and(|s| s.success()) && dir.0.join("out.jpg").exists() {
-            return Ok(dir);
-        }
-    }
-    Err(anyhow::anyhow!("not unpacked")).context("heic")
 }
 
 pub fn trouble(c: &Connection) -> Result<Option<String>> {

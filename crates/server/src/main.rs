@@ -84,22 +84,48 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ReviewCmd {
-    /// Copy a batch into a new folder, to look at it
+    /// Put a batch into a new folder, with a page to look it over on
     Look {
         number: i64,
         #[arg(long)]
         to: PathBuf,
+        /// Only these places in the batch, e.g. 3,7-9
+        #[arg(long)]
+        only: Option<String>,
+        /// Only the page with small pictures, not the files themselves
+        #[arg(long)]
+        small: bool,
     },
     /// Let the family see these batches; "harmless" means all without a remark
-    Show { numbers: Vec<String> },
+    Show {
+        #[arg(required = true)]
+        numbers: Vec<String>,
+        /// Only these places in the one batch, e.g. 3,7-9
+        #[arg(long)]
+        only: Option<String>,
+        /// Of these, leave alone what was decided already
+        #[arg(long, requires = "only")]
+        undecided: bool,
+    },
     /// Keep these batches between the person and you
-    Keep { numbers: Vec<String> },
+    Keep {
+        #[arg(required = true)]
+        numbers: Vec<String>,
+        /// Only these places in the one batch, e.g. 3,7-9
+        #[arg(long)]
+        only: Option<String>,
+        /// Of these, leave alone what was decided already
+        #[arg(long, requires = "only")]
+        undecided: bool,
+    },
     /// Let Claude look over the pictures of one collection, now and from now on
     Auto { name: String, folder: String },
     /// Look over one collection yourself again
     ByHand { name: String, folder: String },
     /// What you kept, in case you change your mind
     Kept,
+    /// What Claude let through and you have not looked at
+    ByClaude,
 }
 
 fn main() {
@@ -134,11 +160,12 @@ fn run(cli: Cli) -> Result<String> {
                 Cmd::Review { what } => match what {
                     None => review::list(d, false),
                     Some(ReviewCmd::Kept) => review::list(d, true),
+                    Some(ReviewCmd::ByClaude) => review::by_claude(d),
                     Some(ReviewCmd::Auto { name, folder }) => review::redirect(d, &name, &folder, true),
                     Some(ReviewCmd::ByHand { name, folder }) => review::redirect(d, &name, &folder, false),
-                    Some(ReviewCmd::Look { number, to }) => review::look(d, number, &to),
-                    Some(ReviewCmd::Show { numbers }) => review::decide(d, &numbers, true),
-                    Some(ReviewCmd::Keep { numbers }) => review::decide(d, &numbers, false),
+                    Some(ReviewCmd::Look { number, to, only, small }) => review::look(d, number, &to, only.as_deref(), small),
+                    Some(ReviewCmd::Show { numbers, only, undecided }) => decide(d, &numbers, only, undecided, true),
+                    Some(ReviewCmd::Keep { numbers, only, undecided }) => decide(d, &numbers, only, undecided, false),
                 },
                 Cmd::Yes { number } => admin::yes(d, number),
                 Cmd::No { number, reason } => admin::no(d, number, &reason),
@@ -167,5 +194,13 @@ fn run(cli: Cli) -> Result<String> {
                 Cmd::Init { .. } | Cmd::Serve => unreachable!(),
             }
         }
+    }
+}
+
+fn decide(d: &std::path::Path, numbers: &[String], only: Option<String>, undecided: bool, show: bool) -> Result<String> {
+    match (only, numbers) {
+        (None, _) => review::decide(d, numbers, show),
+        (Some(only), [n]) => review::decide_only(d, n, &only, undecided, show),
+        _ => anyhow::bail!("With --only, name one batch. The places are counted in each batch by itself. Nothing was changed"),
     }
 }

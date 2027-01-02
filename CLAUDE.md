@@ -51,6 +51,7 @@ Each has a test; do not weaken one to make a change fit.
 - Held-back names never reach the server.
 - Nothing kept for the family is shown to another relative before it was looked over (`review.rs`): whatever shows one person something of another's asks for `level='family' AND shown=1`.
 - Claude (`claude.rs`) is shown only pictures for the family in folders the organiser put on automatic, without a name or whose they are, and only when their names suggest nothing private. Only a clear "fine" lets one through; everything else waits for the organiser. The person's app says that it happens.
+- What the organiser kept is never shown again by a decision about the rest of its batch, by another number, or by Claude: only by naming it, or by taking back the very word that kept it (`sightings.decided` says who settled what). The same content of one person has one decision, wherever it is.
 - What a person wants only the organiser to look at (`alone`) is never sent to Claude, whatever the organiser switched on and whoever else has the same picture.
 - "Everything you added is safe" is never said while something is new and not yet looked at.
 - The first yes to a folder never takes along things whose names suggest something private without asking about them by name.

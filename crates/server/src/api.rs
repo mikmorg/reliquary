@@ -54,6 +54,8 @@ impl App {
     pub fn open(data: PathBuf, cfg: Config) -> anyhow::Result<App> {
         let store = Store::open(&data)?;
         let c = db::open(&data)?;
+        // an older one may have gone on for a while after the command was updated
+        db::one_decision(&c)?;
         Ok(App { data, cfg: Arc::new(cfg), store, db: Arc::new(Mutex::new(c)), commit_lock: Default::default(), busy: Default::default(), guesses: Default::default() })
     }
     fn full(&self, extra: u64) -> bool {
@@ -608,8 +610,11 @@ async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings
     let level = own_folder(&tx, &q.folder, w.person)?.ok_or_else(missing)?;
     let t = now();
     let wish = alone(&tx, &q.folder)?;
-    // a file that was only moved or renamed keeps what was decided about it
-    let decided = "(SELECT shown FROM sightings WHERE hash=?5 AND person=?1 AND folder=?3 AND shown IS NOT NULL ORDER BY shown LIMIT 1)";
+    // A file that was only moved or renamed keeps what was decided about it,
+    // and by whom. What the organiser kept stays so wherever it turns up again,
+    // also when it had been removed.
+    let [shown, decided] = ["shown", "decided"]
+        .map(|x| format!("(SELECT {x} FROM sightings WHERE hash=?5 AND person=?1 AND (shown=0 OR folder=?3 AND shown=1) ORDER BY shown,decided=0 LIMIT 1)"));
     let (mut safe, mut gone) = (vec![], vec![]);
     for i in q.items {
         let size: Option<i64> = tx.query_row("SELECT size FROM blobs WHERE hash=?1 AND state='ok'", [&i.hash], |r| r.get(0)).optional()?;
@@ -618,7 +623,7 @@ async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings
             continue;
         };
         tx.execute(
-            &format!("INSERT INTO sightings(person,computer,folder,path,hash,size,mtime,seen_at,level,alone,shown) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,{decided})
+            &format!("INSERT INTO sightings(person,computer,folder,path,hash,size,mtime,seen_at,level,alone,shown,decided) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,{shown},{decided})
              ON CONFLICT(computer,folder,path,hash) DO UPDATE SET removed=NULL, mtime=?7, seen_at=?8, level=?9, alone=?10"),
             params![w.person, w.computer, q.folder, i.path, i.hash, size, i.mtime, t, level.as_str(), wish.covers(&i.path, &i.hash)],
         )?;

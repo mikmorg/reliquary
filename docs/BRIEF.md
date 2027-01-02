@@ -97,6 +97,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 
 - On 2027-01-02 the owner decided how: "Manual by default but I should be able to redirect collections to automatic", and "Automatic should use Claude api". Built as `reliquary review auto`, for one folder of one person at a time. It sends small copies of pictures to Anthropic, and the relative's app says so.
 - The same day: "let's include an option to have the family member tag source directories or files and manual review only, do not allow Anthropic." Built: a relative can choose this for a folder, a folder inside it or one file, and it wins over what the organiser switched on.
+- After a review of the whole on 2027-01-02 the owner agreed to: keeping single things out of a batch, seeing and taking back what Claude let through, and a page of pictures to look a batch over on.
 
 ## Still open
 
