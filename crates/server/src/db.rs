@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS folders(
 CREATE TABLE IF NOT EXISTS sightings(
   id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, computer INTEGER NOT NULL, folder TEXT NOT NULL,
   path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, seen_at INTEGER NOT NULL,
-  level TEXT NOT NULL, removed INTEGER, shown INTEGER, UNIQUE(computer, folder, path, hash));
+  level TEXT NOT NULL, removed INTEGER, shown INTEGER, alone INTEGER NOT NULL DEFAULT 0, UNIQUE(computer, folder, path, hash));
 CREATE INDEX IF NOT EXISTS sightings_hash ON sightings(hash, person, removed);
 CREATE INDEX IF NOT EXISTS sightings_person ON sightings(person, id);
 CREATE TABLE IF NOT EXISTS reports(
@@ -60,10 +60,11 @@ pub fn open(data: &Path) -> Result<Connection> {
     c.pragma_update(None, "synchronous", "FULL")?;
     c.pragma_update(None, "foreign_keys", "ON")?;
     c.execute_batch(SCHEMA)?;
+    // `alone`: its owner wants the organiser to look it over, and no service.
     // `shown` says whether the family may see what is kept for it: 1 yes, 0 no,
     // and nothing while it waits to be looked over. What an older version took
     // in waits too.
-    for (table, column, kind) in [("sightings", "shown", "INTEGER"), ("folders", "automatic", "INTEGER NOT NULL DEFAULT 0")] {
+    for (table, column, kind) in [("sightings", "shown", "INTEGER"), ("folders", "automatic", "INTEGER NOT NULL DEFAULT 0"), ("sightings", "alone", "INTEGER NOT NULL DEFAULT 0")] {
         let new: bool = c.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)", [table, column], |r| r.get(0))?;
         if new && let Err(e) = c.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []) {
             // the service and the command may both have been first

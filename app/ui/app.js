@@ -57,6 +57,15 @@ const org = () => esc(S.st?.organiser || 'the family organiser');
 const two = () => S.all.length > 1;
 const onlyUs = () => `Only ${two() ? esc(S.st.person) : 'me'} and ${org()}`;
 const claude = () => `Claude, a service on the internet, looks at small copies of the pictures, without your name. What it is unsure of, ${org()} looks at.`;
+/** Who looks over a folder or file before the family sees it, and the way to change that.
+ *  `how`: nothing, "" when it was chosen for this very thing, or the folder it was chosen for. */
+const alone = (what, how, args) => {
+  if (folder(args.id)?.level !== 'family') return '';
+  if (how) return `<p class="soft small">Only ${org()} looks over this ${what}, never Claude. You chose that for the folder "${esc(how)}".</p>`;
+  return how === ''
+    ? `<p class="soft small">Only ${org()} looks over this ${what}, never Claude. ${button('link', 'Claude may help again', 'alone', { ...args, on: false })}</p>`
+    : `<p class="soft small">${org()} ${folder(args.id).claude ? 'lets' : 'can let'} Claude, a service on the internet, help to look over pictures. ${button('link', `Only ${org()} may look over this ${what}`, 'alone', { ...args, on: true })}</p>`;
+};
 const seen = (l, c) => (l === 'family' ? `These will be kept for the whole family. They are looked over first, before anyone else can see them.${c ? ` ${claude()}` : ''}` : `Only ${two() ? esc(S.st.person) : 'you'} and ${org()} will be able to see these.`);
 const img = (kind, id, side, who) => `<img alt="" loading="lazy" src="${esc(engine.thumb(kind, id, side, who))}">`;
 /** Who will see it, as the small text of a yes button. */
@@ -513,7 +522,7 @@ const SCREENS = {
 
   help: () => `${back('Back', 'go', ['home'])}<h2>Help</h2>${contact() ? `<div class="note"><p><b>Stuck?</b> ${contact()}</p></div>` : ''}
     <details><summary>How can I tell that my things are safe?</summary><p>The first line of the main screen says so. "Safe" means that the archive at ${org()}'s house has confirmed that it holds them.</p></details>
-    <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it. What is for the whole family is looked over first, in case something private went along. It is safe from the start. There is no place yet where the family can look at it.</p>${S.st.folders.some((f) => f.claude) ? `<p>For ${S.st.folders.filter((f) => f.claude).map((f) => esc(f.name)).join(' and ')}: ${claude()} You can hold things back before they are sent, or ask ${org()} to look themselves.</p>` : ''}<p>${org()} can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.</p></details>
+    <details><summary>Who can see my things?</summary><p>For each folder you chose: the whole family, or only you and ${org()}. ${org()} looks after the archive and can see everything in it. What is for the whole family is looked over first, in case something private went along. It is safe from the start. There is no place yet where the family can look at it.</p>${S.st.folders.some((f) => f.claude) ? `<p>For ${S.st.folders.filter((f) => f.claude).map((f) => esc(f.name)).join(' and ')}: ${claude()} If you would rather only ${org()} looked, choose "More" beside the folder, or open a folder or picture inside it and choose it there.</p>` : ''}<p>${org()} can also see how many items on this computer are safe, waiting or held back, and how long the oldest has been waiting, but never the names of things you have not sent.</p></details>
     <details><summary>I deleted something by mistake. Can I get it back?</summary><p>Yes, if it was safe already. Choose "Get something back" on the main screen. Deleting a file on your computer never removes it from the archive.</p></details>
     <details><summary>Can I delete things here to make room?</summary><p>Better not, unless you have another copy. The archive is meant as a second copy. Once yours is gone, the one at ${org()}'s house may be the only one.</p></details>
     <details><summary>Does the app change my files?</summary><p>No. It only reads them. It never changes, moves or deletes anything on your computer. When you ask for something back, it is put beside what is there and never over it.</p></details>
@@ -587,7 +596,7 @@ const SCREENS = {
     const first = r.phase < 2;
     const whom = r.level === 'family' ? 'for the whole family' : `for ${onlyUs().replace('Only me', 'only you').replace('Only ', 'only ')}`;
     let h = `${back('Not now', 'notnow', id)}${sentNote()}<h2>${r.add ? `${items(r.add)} from ${esc(r.name)} will be added, ${whom}.` : `Nothing new to add from ${esc(r.name)}.`}</h2>${moreLine(id)}
-      <div class="note"><p>${seen(r.level, r.claude)} ${r.already || r.queued ? 'Nothing new is sent until you say so.' : 'Nothing has been sent yet.'}</p>${r.add && inside(r) ? `<p>${inside(r)}</p>` : ''}</div><div class="rep">
+      <div class="note"><p>${seen(r.level, r.claude)} ${r.already || r.queued ? 'Nothing new is sent until you say so.' : 'Nothing has been sent yet.'}</p>${r.add && inside(r) ? `<p>${inside(r)}</p>` : ''}${r.claude || r.alone ? alone('folder', r.alone ? '' : null, { id, dir: '' }) : ''}</div><div class="rep">
       <section><div class="num">${num(r.already)}</div><h3>Already safe</h3><p class="d">${r.already ? `These are in the archive already${r.by ? ` (some were added by ${esc(r.by)})` : ''}. They will not be sent again.` : 'Nothing yet.'}</p></section>
       <section class="add"><div class="num">${num(r.add)}</div><h3>Will be added</h3><p class="d">${r.add ? `${size(r.add_bytes)} · ${howLong(r)}, in the background.${r.changed ? ` ${r.changed === r.add ? (r.add === 1 ? 'This is a newer version of a file that is' : 'These are newer versions of files that are') : `${num(r.changed)} of them ${r.changed === 1 ? 'is a newer version of a file that is' : 'are newer versions of files that are'}`} safe already. The earlier ${r.changed === 1 ? 'version is' : 'versions are'} kept too.` : ''}` : 'Nothing is waiting to be sent.'}${r.queued ? ` ${items(r.queued)} on the way now.` : ''}</p>`;
     if (r.add)
@@ -676,7 +685,7 @@ const SCREENS = {
     const x = S.d;
     const { id, sub } = S.a;
     const name = sub === '.' ? x.name : sub;
-    return `${back('Back to the report', 'go', ['report', { id, open: 1 }])}<h2>${esc(name)}</h2><p class="soft">${items(x.n)}. You do not have to look through them. Untick anything you would rather not send.</p>${finder(id, sub)}
+    return `${back('Back to the report', 'go', ['report', { id, open: 1 }])}<h2>${esc(name)}</h2><p class="soft">${items(x.n)}. You do not have to look through them. Untick anything you would rather not send.</p>${finder(id, sub)}${sub === '.' ? '' : alone('folder', x.alone, { id, dir: sub })}
       ${x.look.length ? `<h3 class="sec">Worth a look</h3>${x.look.map((c) => card(c, id)).join('')}` : ''}<h3 class="sec">Everything, arranged</h3>${views('inside', { id, sub }, x.view)}
       ${x.groups.map((c) => card(c, id)).join('')}<p class="soft small">${num(x.held)} held back in this folder · ${num(x.go)} will be added</p><div class="grow"></div>${button('big', 'Back to the report', 'go', ['report', { id, open: 1 }])}`;
   },
@@ -714,7 +723,7 @@ const SCREENS = {
         .join('');
     }
     if (n < g.total) h += button('plain mid', `Show ${num(Math.min(24, g.total - n))} more`, 'swap', ['group', { ...a, upto: n + 24 }]);
-    return `${h}<p class="soft small">${num(g.all.held)} held back here</p>`;
+    return `${h}<p class="soft small">${num(g.all.held)} held back here</p>${g.dir ? alone('folder', g.alone, { id: a.id, dir: g.dir }) : ''}`;
   },
 
   look: () => {
@@ -727,7 +736,7 @@ const SCREENS = {
       <p class="soft small">${esc([x.name, x.dir.replaceAll('/', ' › '), x.day, size(x.size), `${num(a.at + 1)} of ${num(g.total)}`].filter(Boolean).join(' · '))}</p>
       <div class="row">${button('plain mid', '‹ Previous', 'swap', to(a.at - 1), a.at ? '' : 'disabled')}${button('plain mid', 'Next ›', 'swap', to(a.at + 1), a.at + 1 < g.total ? '' : 'disabled')}</div>
       ${x.tick === 'safe' ? '<div class="note"><p>This one is already safe.</p></div>' : button('big', x.tick === 'held' ? 'Put this one back' : 'Hold this one back', 'lookhold', { id: a.id, file: x.id, held: x.tick === 'held' })}
-      ${button('link', 'Open it in its usual program', 'openfile', { file: x.id })}`;
+      ${x.tick === 'held' ? '' : alone('file', x.alone, { id: a.id, file: x.id })}${button('link', 'Open it in its usual program', 'openfile', { file: x.id })}`;
   },
 
   // ---------------------------------------------------------- getting back
@@ -849,6 +858,7 @@ function folderCard(f, st) {
     if (f.pending && !f.auto) t += ` · ${num(f.pending)} waiting for your OK`;
     if (f.unreadable) t += ` · ${num(f.unreadable)} could not be read`;
   }
+  if (f.alone && f.level === 'family') t += ` · only ${org()} looks it over`;
   if (f.claude) t += ' · pictures looked over by Claude';
   if (f.asked_personal) t += ` · You asked ${org()} to make this personal again`;
   const ready = f.phase >= 1 && f.connected;
@@ -863,7 +873,7 @@ function folderCard(f, st) {
       const also = [f.held && `${num(f.held)} held back by you`, f.skipped && `${num(f.skipped)} skipped by the app`].filter(Boolean).join(' · ');
       h += `<div class="acts">${ready && !f.pending ? button('mini', 'See the report', 'go', ['report', { id }]) : ''}${ready ? button('mini', 'What the app skips', 'go', ['rules', { id }]) : ''}
         ${f.connected ? '' : button('mini', 'Show me where it is now', 'relocate', id)}${f.level === 'personal' ? button('mini', 'Share with the whole family', 'sure', { id, what: 'open' }) : f.asked_personal ? '' : button('mini', f.phase === 2 ? 'Ask to make it personal again' : 'Make it personal', 'askpersonal', id)}${button('mini', 'Stop looking after this folder', 'sure', { id, what: 'stop' })}
-        <div class="soft small all">${also ? `${also}. ` : ''}${f.phase === 2 ? `New files here ${f.auto ? 'are added without asking' : 'wait for your OK'}. ${f.auto ? button('link', 'Ask me first from now on', 'auto', [id, false]) : button('link', 'Change', 'sure', { id, what: 'auto' })}` : ''}</div></div>`;
+        <div class="soft small all">${also ? `${also}. ` : ''}${f.phase === 2 ? `New files here ${f.auto ? 'are added without asking' : 'wait for your OK'}. ${f.auto ? button('link', 'Ask me first from now on', 'auto', [id, false]) : button('link', 'Change', 'sure', { id, what: 'auto' })}` : ''}</div><div class="all">${alone('folder', f.alone ? '' : null, { id, dir: '' })}</div></div>`;
     }
   }
   return `${h}</div>`;
@@ -1058,6 +1068,7 @@ const DO = {
   async tick({ id, sel }, el) { return held(await engine.call(el.checked ? 'put_back' : 'hold', { id, sel })); },
   async tickfile({ id, file }, el) { return held(await engine.call(el.checked ? 'put_back' : 'hold', { id, file })); },
   async lookhold({ id, file, held: h }) { return held(await engine.call(h ? 'put_back' : 'hold', { id, file })); },
+  async alone(a) { say(await engine.call('alone', a)); await refresh(); return S.screen === 'home' ? render() : again(); },
   async putfile(a) { return held(await engine.call('put_back', a)); },
   async putsel(a) { return held(await engine.call('put_back', a)); },
   async undo() { await engine.call('undo'); word = null; showWord(); await refresh(); return again(); },

@@ -869,7 +869,7 @@ fn what_is_for_the_family_waits_to_be_looked_over() {
     assert!(s.find("bank card").unwrap() < s.find("Nothing about their names looks private").unwrap(), "{s}");
     assert!(!s.contains("x.jpg"), "what is only for her and the organiser has nothing to wait for: {s}");
     assert_eq!(s, list(), "the numbers stay");
-    assert!(admin::status(&t.data).unwrap().contains("3 items kept for the whole family wait to be looked over, 2 of them possibly private"));
+    assert!(admin::status(&t.data).unwrap().contains("3 items kept for the whole family wait to be looked over, 2 of them with a remark"));
 
     // a number stands for what was listed, not for what came later
     let later = maria.send("m", "Beach/later.jpg", b"later");
@@ -1071,6 +1071,63 @@ fn claude_looks_over_what_is_on_automatic_and_nothing_else() {
     t._rt.block_on(reliquary_server::claude::step(&few)).unwrap();
     assert_eq!(asked(), before);
     assert!(!see(&hand));
+}
+
+/// What a relative wants only the organiser to look at never leaves, whatever
+/// the organiser switched on and whoever else has the same picture.
+#[test]
+fn what_is_for_the_organiser_alone_never_goes_to_claude() {
+    use reliquary_common::alone::{Alone, mark};
+    let t = start();
+    let (maria, _) = t.join("Maria", "Laptop", false);
+    let (dad, _) = t.join("Dad", "PC", false);
+    let wish = |marks: &[&str], hashes: &[&String]| {
+        let a = Alone { marks: marks.iter().map(|m| mark(m)).collect(), hashes: hashes.iter().map(|h| h.to_string()).collect() };
+        let f = json!({"id": "m", "name": "Folder m", "path": "C:/x", "level": "family", "settings": {"alone": a.write()}});
+        assert_eq!(maria.req("PUT", "/api/v1/folders/m").json(&f).send().unwrap().status().as_u16(), 204);
+    };
+    wish(&["Bath", "one.png"], &[]);
+    dad.folder("d", "family");
+    review::redirect(&t.data, "Dad", "Folder d", true).unwrap();
+    let (app, claude) = claude(&t);
+    let step = || t._rt.block_on(reliquary_server::claude::step(&app)).unwrap();
+    let asked = || claude.lock().unwrap().asked.iter().map(|b| b.len()).collect::<Vec<_>>();
+    let see = |h: &str| dad.held(h).unwrap().by.as_deref() == Some("Maria");
+    let green = |side| colour([0, 200, 0], side);
+
+    let bath = maria.send("m", "Bath/Deep/a.png", &green(40));
+    let one = maria.send("m", "one.png", &green(41));
+    let free = maria.send("m", "Bathroom/a.png", &green(42));
+    dad.see("d", "the same.png", &bath, 1);
+    let said = review::redirect(&t.data, "Maria", "Folder m", true).unwrap();
+    assert!(said.contains("Maria asked that only you look at 2 items waiting here. They are not sent."), "{said}");
+    step();
+    step();
+    assert_eq!(asked(), [1], "only the one nobody minded");
+    assert!(see(&free) && !see(&bath) && !see(&one));
+    let s = review::list(&t.data, false).unwrap();
+    assert!(s.contains("a.png  (its owner asked that only you look at it)") && s.contains("the same.png  (its owner asked"), "{s}");
+
+    // chosen while the question is out: the answer decides nothing
+    let late = maria.send("m", "late.png", &green(43));
+    step();
+    assert_eq!(asked(), [1, 1]);
+    wish(&["Bath", "one.png"], &[&late]);
+    step();
+    assert!(!see(&late));
+    // moved, it is still the same picture
+    maria.see("m", "elsewhere/late.png", &late, 1);
+    // the whole folder, with what comes later
+    wish(&[""], &[]);
+    let new = maria.send("m", "any/new.png", &green(44));
+    step();
+    assert_eq!(asked(), [1, 1]);
+    // the organiser's own yes is what counts, and she may change her mind
+    wish(&["Bath"], &[]);
+    step();
+    step();
+    assert_eq!(asked(), [1, 1, 2], "one.png and new.png; late.png was answered before");
+    assert!(see(&late) && see(&new) && see(&one) && !see(&bath));
 }
 
 #[test]

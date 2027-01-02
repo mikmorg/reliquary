@@ -282,19 +282,7 @@ pub fn round(e: &Inner, c: &mut Connection) -> Result<bool, Trouble> {
 /// Folder descriptions, accepted reports and requests, in order.
 fn push_small(e: &Inner, net: &Net, c: &mut Connection) -> Result<(), Trouble> {
     let db = |x: rusqlite::Error| Trouble::Other(x.to_string());
-    let dirty: Vec<String> = c
-        .prepare_cached("SELECT id FROM folders WHERE dirty=1 AND phase=2")
-        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
-        .map_err(db)?;
-    for id in dirty {
-        let f = describe(e, c, &id).map_err(|x| Trouble::Other(x.to_string()))?;
-        // cleared first, so a change made meanwhile is sent again
-        c.execute("UPDATE folders SET dirty=0 WHERE id=?1", [&id]).map_err(db)?;
-        if let Err(t) = net.folder(&f) {
-            c.execute("UPDATE folders SET dirty=1 WHERE id=?1", [&id]).map_err(db)?;
-            return Err(t);
-        }
-    }
+    tell_folders(e, net, c)?;
     loop {
         let row: Option<(i64, String, String)> =
             c.query_row("SELECT id,kind,body FROM outbox ORDER BY id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(db)?;
@@ -319,6 +307,28 @@ fn push_small(e: &Inner, net: &Net, c: &mut Connection) -> Result<(), Trouble> {
     }
 }
 
+/// What changed about the folders. Also called by itself, when it cannot wait
+/// for a long file that is on its way.
+pub fn tell_folders(e: &Inner, net: &Net, c: &Connection) -> Result<(), Trouble> {
+    let db = |x: rusqlite::Error| Trouble::Other(x.to_string());
+    // one at a time, or an older description could arrive last
+    let _turn = e.telling.lock().unwrap();
+    let dirty: Vec<String> = c
+        .prepare_cached("SELECT id FROM folders WHERE dirty=1 AND phase=2")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(db)?;
+    for id in dirty {
+        let f = describe(e, c, &id).map_err(|x| Trouble::Other(x.to_string()))?;
+        // cleared first, so a change made meanwhile is sent again
+        c.execute("UPDATE folders SET dirty=0 WHERE id=?1", [&id]).map_err(db)?;
+        if let Err(t) = net.folder(&f) {
+            c.execute("UPDATE folders SET dirty=1 WHERE id=?1", [&id]).map_err(db)?;
+            return Err(t);
+        }
+    }
+    Ok(())
+}
+
 /// What the server keeps about a folder, for the day there is a new computer.
 fn describe(e: &Inner, c: &Connection, id: &str) -> Result<Folder> {
     let f = index::folder(c, id)?;
@@ -337,7 +347,7 @@ fn describe(e: &Inner, c: &Connection, id: &str) -> Result<Folder> {
         computer: String::new(),
         settings: json!({
             "auto": f.auto, "screens": f.sw.screenshots, "small": f.sw.small, "kind": f.kind,
-            "place": crate::discover::place_in(&e.places(), &f.path), "held": hashes, "held_dirs": dirs,
+            "place": crate::discover::place_in(&e.places(), &f.path), "held": hashes, "held_dirs": dirs, "alone": index::alone(c, id)?.write(),
         }),
     })
 }

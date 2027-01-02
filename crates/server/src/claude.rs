@@ -17,6 +17,7 @@ use anthropic::types::messages::{
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -148,12 +149,15 @@ async fn work(app: &App) -> Result<()> {
         let mut requests = vec![];
         for (row, hash, path) in review::for_claude(&c, cfg.claude.most_a_day.saturating_sub(used).min(BATCH))? {
             match small(&a.store.blob(&hash), &path) {
-                Ok(jpeg) => requests.push(ask(&cfg.claude.model, row, jpeg)),
+                Ok(jpeg) => requests.push((row, ask(&cfg.claude.model, row, jpeg))),
                 Err(_) => {
                     c.execute("INSERT OR REPLACE INTO verdicts VALUES(?1,0,'a picture of a kind that Claude cannot be shown',?2)", params![hash, now()])?;
                 }
             }
         }
+        // someone may have said no while the copies were made
+        let still: HashSet<i64> = review::for_claude(&c, u64::MAX)?.into_iter().map(|x| x.0).collect();
+        let requests: Vec<_> = requests.into_iter().filter(|x| still.contains(&x.0)).map(|x| x.1).collect();
         let n = used + requests.len() as u64;
         Ok((requests, format!("{today} {n}")))
     })

@@ -1,6 +1,7 @@
 //! The local index: what is in the watched folders and where each file stands.
 
 use anyhow::Result;
+use reliquary_common::alone::Alone;
 use reliquary_common::api::Level;
 use reliquary_common::rules::Switches;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -48,6 +49,8 @@ CREATE INDEX IF NOT EXISTS files_queue ON files(state) WHERE state=7;
 CREATE TABLE IF NOT EXISTS held_hashes(hash TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS held_dirs(folder TEXT NOT NULL, dir TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(folder,dir)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS held_dir_marks(folder TEXT NOT NULL, mark TEXT NOT NULL, PRIMARY KEY(folder,mark)) WITHOUT ROWID;
+-- to be looked over by the organiser alone: the mark of a folder or file, and a file's content
+CREATE TABLE IF NOT EXISTS alone(folder TEXT NOT NULL, kind TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY(folder,kind,v)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS own(
   sid INTEGER PRIMARY KEY, folder TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL,
   mtime INTEGER NOT NULL, seen_at INTEGER NOT NULL, latest INTEGER NOT NULL DEFAULT 1);
@@ -162,6 +165,23 @@ pub fn dir_is_held(held: &[String], dir: &str) -> bool {
 }
 pub fn held_dirs(c: &Connection, folder: &str) -> Result<Vec<String>> {
     Ok(c.prepare_cached("SELECT dir FROM held_dirs WHERE folder=?1")?.query_map([folder], |r| r.get(0))?.collect::<Result<_, _>>()?)
+}
+
+pub fn alone(c: &Connection, folder: &str) -> Result<Alone> {
+    let mut a = Alone::default();
+    for row in c.prepare_cached("SELECT kind,v FROM alone WHERE folder=?1")?.query_map([folder], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+        let (kind, v) = row?;
+        if kind == "mark" { a.marks.insert(v) } else { a.hashes.insert(v) };
+    }
+    Ok(a)
+}
+pub fn put_alone(c: &Connection, folder: &str, a: &Alone) -> Result<()> {
+    for (kind, set) in [("mark", &a.marks), ("hash", &a.hashes)] {
+        for v in set {
+            c.execute("INSERT OR IGNORE INTO alone VALUES(?1,?2,?3)", params![folder, kind, v])?;
+        }
+    }
+    Ok(())
 }
 
 /// Work out `held` afresh for a folder: 1 for a single item, 2 for a whole folder.

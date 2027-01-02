@@ -96,6 +96,7 @@ Reasons given: fear of loss; wanting the family's data off vendor clouds; wantin
 - On 2027-01-01 the owner agreed to four changes that came out of the simulated relatives (`docs/SIMULATION.md`), and asked: "I think we should have all of their uploads go to a staging area at first before they are published so I can either personally or automatically review and moderate, and ensure they didn't accidentally upload private information". Built as `reliquary review`.
 
 - On 2027-01-02 the owner decided how: "Manual by default but I should be able to redirect collections to automatic", and "Automatic should use Claude api". Built as `reliquary review auto`, for one folder of one person at a time. It sends small copies of pictures to Anthropic, and the relative's app says so.
+- The same day: "let's include an option to have the family member tag source directories or files and manual review only, do not allow Anthropic." Built: a relative can choose this for a folder, a folder inside it or one file, and it wins over what the organiser switched on.
 
 ## Still open
 

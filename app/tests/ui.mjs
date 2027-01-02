@@ -254,6 +254,11 @@ try {
   await m.shot('07-look');
   await m.b('Put this one back');
   await m.has('Hold this one back');
+  await m.b('Only Mike may look over this file');
+  await m.has('Only Mike looks over this file, never Claude.');
+  await m.shot('07b-alone');
+  await m.b('Claude may help again');
+  await m.b('Only Mike may look over this file');
   await m.b('‹ Pictures');
   await m.b('‹ Back');
   await m.b('Back to the report');
@@ -387,6 +392,17 @@ try {
   admin('review', 'auto', 'Maria', 'Pictures');
   server = serve();
   await m.page.waitForFunction(() => !document.body.innerText.includes("Can't reach"));
+  await m.has('pictures looked over by Claude');
+  // and she can say no: to a folder inside, and to all of it
+  const card = m.page.locator('.card', { hasText: 'pictures looked over by Claude' });
+  await card.getByRole('button', { name: 'More' }).click();
+  await m.has('Mike lets Claude, a service on the internet, help to look over pictures.');
+  await m.shot('16b-claude');
+  await m.b('Only Mike may look over this folder');
+  await m.has('only Mike looks it over');
+  await m.word('From now on only Mike looks over Pictures, never Claude. What Claude has seen already cannot be taken back.');
+  for (let i = 0; !admin('review').includes('its owner asked that only you look at it'); i++) { assert.ok(i < 100, 'the organiser is told'); await m.page.waitForTimeout(50); }
+  await m.b('Claude may help again');
   await m.has('pictures looked over by Claude');
 
   // help, larger text, and telling the organiser

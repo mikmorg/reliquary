@@ -67,13 +67,17 @@ fn rows(c: &Connection, which: &str) -> Result<Vec<Row>> {
     Ok(c.prepare(&format!(
         "SELECT s.id,s.person,s.folder,(SELECT name FROM folders WHERE id=s.folder),s.path,s.size,s.mtime,
                 EXISTS(SELECT 1 FROM sightings t WHERE t.hash=s.hash AND t.person=s.person AND t.removed IS NULL AND (t.level='personal' OR t.shown=0)),
-                s.hash,COALESCE((SELECT automatic FROM folders WHERE id=s.folder),0),v.fine,v.why
+                s.hash,COALESCE((SELECT automatic FROM folders WHERE id=s.folder),0),v.fine,v.why,
+                EXISTS(SELECT 1 FROM sightings t WHERE t.hash=s.hash AND t.alone=1)
          FROM sightings s LEFT JOIN verdicts v ON v.hash=s.hash WHERE {which} ORDER BY s.path,s.id"
     ))?
     .query_map([], |r| {
         let (name, path) = (r.get::<_, Option<String>>(3)?.unwrap_or_default(), r.get::<_, String>(4)?);
         let (auto, fine, why): (bool, Option<bool>, Option<String>) = (r.get(9)?, r.get(10)?, r.get(11)?);
-        let doubt = if r.get(7)? {
+        // whoever asked for it, and wherever else the same picture is: it is not shown to Claude
+        let doubt = if auto && r.get(12)? {
+            Some("its owner asked that only you look at it".into())
+        } else if r.get(7)? {
             Some("the same is kept between them and you elsewhere".into())
         } else if let Some(d) = doubt(&name, &path) {
             Some(d.into())
@@ -110,7 +114,7 @@ pub fn waiting(c: &Connection) -> Result<Waits> {
     Ok(w)
 }
 pub fn of_which(doubt: u64) -> String {
-    if doubt == 0 { String::new() } else { format!(", {} of them possibly private", commas(doubt)) }
+    if doubt == 0 { String::new() } else { format!(", {} of them with a remark", commas(doubt)) }
 }
 /// For `reliquary status`.
 pub fn in_short(c: &Connection) -> Result<String> {
@@ -130,7 +134,8 @@ pub fn in_short(c: &Connection) -> Result<String> {
 }
 
 /// Pictures to show to Claude: a sighting, its content and its name, each
-/// content once. Nothing with a remark, and nothing outside what the organiser
+/// content once. Nothing with a remark, which includes what its owner wants
+/// only the organiser to look at, and nothing outside what the organiser
 /// put on automatic.
 pub fn for_claude(c: &Connection, most: u64) -> Result<Vec<(i64, String, String)>> {
     let mut seen = HashSet::new();
@@ -177,6 +182,9 @@ pub fn redirect(data: &Path, name: &str, folder: &str, auto: bool) -> Result<Str
         let all: Vec<String> = tx.prepare("SELECT DISTINCT name FROM folders WHERE person=?1 AND level='family' ORDER BY name")?.query_map([person], |r| r.get(0))?.collect::<Result<_, _>>()?;
         bail!("{name} keeps nothing called \"{folder}\" for the whole family. {}", if all.is_empty() { "There is nothing yet".into() } else { format!("There is: {}", all.join(", ")) });
     }
+    let alone: i64 = tx.query_row(
+        &format!("SELECT COUNT(*) FROM sightings WHERE {WAITING} AND alone=1 AND folder IN (SELECT id FROM folders WHERE person=?1 AND name=?2 COLLATE NOCASE)"),
+        params![person, folder.trim()], |r| r.get(0))?;
     tx.commit()?;
     if !auto {
         return Ok(format!("You look over {name}'s {folder} yourself from now on. What the family may already see stays so.\n"));
@@ -186,6 +194,9 @@ pub fn redirect(data: &Path, name: &str, folder: &str, auto: bool) -> Result<Str
          A small copy of each goes to Anthropic, without its name or whose it is. {name}'s app says so; it is kinder to tell them yourself first.\n\
          What Claude doubts, and everything that is not a picture, still waits for you. To undo: reliquary review by-hand \"{name}\" \"{folder}\"\n"
     );
+    if alone > 0 {
+        let _ = writeln!(s, "{name} asked that only you look at {} waiting here. {} not sent.", items(alone as u64), if alone == 1 { "It is" } else { "They are" });
+    }
     if crate::claude::client(&cfg)?.is_none() {
         let _ = writeln!(s, "\nThere is no key for Claude here yet, so for now these only wait. Put one in {} under [claude], then restart the server.", Config::path(data).display());
     }

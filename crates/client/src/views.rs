@@ -29,6 +29,9 @@ pub struct Entry {
     pub missing: bool,
     /// An earlier version of it is at home already.
     pub changed: bool,
+    /// Only the organiser is to look it over: "" when chosen for this file,
+    /// else the name of the folder it was chosen for.
+    pub alone: Option<String>,
 }
 
 impl Entry {
@@ -244,7 +247,7 @@ pub fn item(e: &Entry) -> Value {
     let ext = reliquary_common::kinds::ext(e.name()).to_uppercase();
     json!({
         "id": e.id, "name": e.name(), "dir": e.rel.rsplit_once('/').map(|x| x.0).unwrap_or(""), "size": e.size, "day": day(e.when),
-        "text": crate::peek::is_text(e.name()), "about": kinds::about(e.name()), "changed": e.changed,
+        "text": crate::peek::is_text(e.name()), "about": kinds::about(e.name()), "changed": e.changed, "alone": e.alone,
         "badge": if ext.is_empty() { "FILE".to_string() } else { ext.chars().take(4).collect() },
         "visual": Kind::of(e.name()).is_visual(), "video": Kind::of(e.name()) == Kind::Video,
         "tick": match e.tick { Tick::Go => "go", Tick::Held => "held", Tick::Safe => "safe" }, "missing": e.missing,
@@ -305,7 +308,7 @@ mod tests {
     use super::*;
 
     fn e(id: i64, rel: &str, when: i64, size: u64) -> Entry {
-        Entry { id, rel: rel.into(), size, when, saved: false, tick: Tick::Go, missing: false, changed: false }
+        Entry { id, rel: rel.into(), size, when, saved: false, tick: Tick::Go, missing: false, changed: false, alone: None }
     }
     const Y: i64 = 31_557_600;
 

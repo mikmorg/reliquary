@@ -9,6 +9,7 @@ use crate::views::{self, Entry, Sel, Tick};
 use crate::{getback, now, platform, scan, takeout, thumbs, waiting};
 use anyhow::{Result, anyhow, bail};
 use notify::{RecursiveMode, Watcher};
+use reliquary_common::alone::{self, Alone};
 use reliquary_common::api::{CheckIn, Level, NewRequest};
 use reliquary_common::rules::{DEFAULT_RULES, Rules};
 use reliquary_common::{commas, items};
@@ -145,6 +146,8 @@ pub struct Inner {
     /// Two things only the disk knows: when it was last asked, the iCloud
     /// folder if there is one, and whether the app's icon is on the desktop.
     seen_files: Mutex<(i64, Option<PathBuf>, bool)>,
+    /// Held while the server is told about the folders.
+    pub telling: Mutex<()>,
 }
 
 #[derive(Default, Clone)]
@@ -414,7 +417,7 @@ impl Engine {
         };
         let inner = Arc::new(Inner {
             dir: dir.into(), tune, places: Mutex::new(places), live: Mutex::new(live), db: Mutex::new(c), stop: AtomicBool::new(false), rev: AtomicU64::new(1),
-            bell: Default::default(), counts: Default::default(), seen_files: Default::default(),
+            bell: Default::default(), counts: Default::default(), seen_files: Default::default(), telling: Default::default(),
         });
         for f in index::folders(&inner.db.lock().unwrap())? {
             inner.scan_later(&f.id, 0);
@@ -877,10 +880,15 @@ fn checkin(e: &Inner, c: &mut Connection) -> Result<()> {
     // a person is told before the next report when a service on the internet looks at their pictures
     let known: Vec<String> = index::get(c, "claude")?.unwrap_or_default();
     if known != a.claude {
-        let new: Vec<String> = index::folders(c)?.into_iter().filter(|f| a.claude.contains(&f.id) && !known.contains(&f.id)).map(|f| f.name).collect();
+        let mut new: Vec<String> = vec![];
+        for f in index::folders(c)?.into_iter().filter(|f| a.claude.contains(&f.id) && !known.contains(&f.id)) {
+            if !index::alone(c, &f.id)?.whole() {
+                new.push(f.name);
+            }
+        }
         if !new.is_empty() {
             index::notice(c, "claude", &format!(
-                "{} now lets Claude, a service on the internet, look over the pictures in {} before the family can see them. It gets small copies, without your name.",
+                "{} now lets Claude, a service on the internet, look over the pictures in {} before the family can see them. It gets small copies, without your name. If you would rather not: open the app and choose \"More\" beside the folder.",
                 a.organiser, new.join(" and ")))?;
         }
         index::put(c, "claude", &a.claude)?;
@@ -1224,14 +1232,27 @@ fn on_thread(e: &Arc<Inner>, f: impl FnOnce(&Inner, &mut Connection) -> Result<(
 
 /// Files of a folder as the review shows them.
 fn entries(c: &Connection, id: &str) -> Result<Vec<Entry>> {
+    let (alone, top) = (index::alone(c, id)?, index::folder(c, id)?.name);
     Ok(c.prepare_cached("SELECT id,rel,size,CASE WHEN taken>0 THEN taken ELSE mtime END,saved,state,held,
-             state=5 AND EXISTS(SELECT 1 FROM own o WHERE o.folder=files.folder AND o.path=files.rel) FROM files WHERE folder=?1 AND gone IS NULL AND state>=5")?
+             state=5 AND EXISTS(SELECT 1 FROM own o WHERE o.folder=files.folder AND o.path=files.rel),hash FROM files WHERE folder=?1 AND gone IS NULL AND state>=5")?
         .query_map([id], |r| {
             let (st, held): (i64, i64) = (r.get(5)?, r.get(6)?);
             let tick = if st == 8 { Tick::Safe } else if held > 0 { Tick::Held } else if st == 6 { Tick::Safe } else { Tick::Go };
-            Ok(Entry { id: r.get(0)?, rel: r.get(1)?, size: r.get::<_, i64>(2)? as u64, when: r.get(3)?, saved: r.get(4)?, tick, missing: false, changed: r.get(7)? })
+            let rel: String = r.get(1)?;
+            let alone = (!alone.is_empty()).then(|| alone_of(&alone, &top, &rel, r.get::<_, Option<String>>(8).ok().flatten().as_deref())).flatten();
+            Ok(Entry { id: r.get(0)?, rel, alone, size: r.get::<_, i64>(2)? as u64, when: r.get(3)?, saved: r.get(4)?, tick, missing: false, changed: r.get(7)? })
         })?
         .collect::<Result<_, _>>()?)
+}
+
+/// Who asked for the organiser alone: "" for this very thing, else the name of
+/// the folder around it.
+fn alone_of(a: &Alone, top: &str, rel: &str, hash: Option<&str>) -> Option<String> {
+    match a.above(rel) {
+        Some("") => Some(top.into()),
+        Some(d) => Some(d.rsplit('/').next().unwrap_or(d).into()),
+        None => a.itself(rel, hash).then(String::new),
+    }
 }
 
 /// The folder a selection stands for, when it is one: held back as a folder,
@@ -1593,10 +1614,61 @@ fn call(e: &Arc<Inner>, what: &str, a: Value) -> Result<Value> {
             let id = s(&a, "id")?;
             let sub = s(&a, "sub")?;
             let mut x = views::inside(&entries(c, id)?, sub, a["view"].as_str(), true);
-            x["name"] = json!(index::folder(c, id)?.name);
+            let f = index::folder(c, id)?;
+            x["name"] = json!(f.name);
+            x["alone"] = if sub == "." { json!(null) } else { json!(alone_of(&index::alone(c, id)?, &f.name, sub, None)) };
             x
         }
-        "group" => views::page(&entries(c, s(&a, "id")?)?, &sel(&a)?, a["title"].as_str().unwrap_or(""), a["upto"].as_u64().unwrap_or(24) as usize),
+        "group" => {
+            let (id, q) = (s(&a, "id")?, sel(&a)?);
+            let mut x = views::page(&entries(c, id)?, &q, a["title"].as_str().unwrap_or(""), a["upto"].as_u64().unwrap_or(24) as usize);
+            if let Some(d) = sel_dir(&q) {
+                x["dir"] = json!(d);
+                x["alone"] = json!(alone_of(&index::alone(c, id)?, &index::folder(c, id)?.name, &d, None));
+            }
+            x
+        }
+        // a folder (`dir`, "" for all of it) or a file to be looked over by the organiser alone, or no longer
+        "alone" => {
+            let (id, on) = (s(&a, "id")?, a["on"].as_bool().unwrap_or(true));
+            let f = index::folder(c, id)?;
+            let (rel, hash): (String, Option<String>) = match a["file"].as_i64() {
+                Some(x) => c
+                    .query_row("SELECT rel,hash FROM files WHERE id=?1 AND folder=?2", params![x, id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?
+                    .ok_or_else(|| anyhow!("That file is no longer there."))?,
+                None => (s(&a, "dir")?.into(), None),
+            };
+            let seen = by_claude(c, id)?;
+            let one = Alone { marks: [alone::mark(&rel)].into(), hashes: hash.into_iter().collect() };
+            let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if on {
+                index::put_alone(&tx, id, &one)?;
+            } else {
+                // moved since it was chosen: what it was called before counts no longer
+                let mut v: Vec<String> = one.marks.iter().chain(&one.hashes).cloned().collect();
+                for h in &one.hashes {
+                    v.extend(tx.prepare("SELECT path FROM own WHERE folder=?1 AND hash=?2")?.query_map([id, h], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?.iter().map(|p| alone::mark(p)));
+                }
+                for v in v {
+                    tx.execute("DELETE FROM alone WHERE folder=?1 AND v=?2", params![id, v])?;
+                }
+            }
+            tx.execute("UPDATE folders SET dirty=1 WHERE id=?1", [id])?;
+            tx.commit()?;
+            e.changed();
+            e.ring();
+            on_thread(e, |e, c| {
+                if let Some(net) = e.net() {
+                    // when it cannot be reached now, the sender tells it later
+                    let _ = crate::send::tell_folders(e, &net, c);
+                }
+                Ok(())
+            });
+            let name = if rel.is_empty() { f.name } else { rel.rsplit('/').next().unwrap_or(&rel).to_string() };
+            let org = index::get::<String>(c, "organiser")?.unwrap_or_else(|| "the organiser".into());
+            json!(if on { format!("From now on only {org} looks over {name}, never Claude.{}", if seen { " What Claude has seen already cannot be taken back." } else { "" }) } else { format!("Claude may help to look over {name} again.") })
+        }
         "item" => {
             let id = i(&a, "file")?;
             let f: String = c.query_row("SELECT folder FROM files WHERE id=?1", [id], |r| r.get(0)).optional()?.ok_or_else(|| anyhow!("That file is no longer there."))?;
@@ -1953,7 +2025,7 @@ fn relocate(e: &Inner, c: &mut Connection, id: &str, to: &Path) -> Result<Value>
 }
 
 fn by_claude(c: &Connection, id: &str) -> Result<bool> {
-    Ok(index::get::<Vec<String>>(c, "claude")?.unwrap_or_default().iter().any(|f| f == id))
+    Ok(index::get::<Vec<String>>(c, "claude")?.unwrap_or_default().iter().any(|f| f == id) && !index::alone(c, id)?.whole())
 }
 
 fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
@@ -1998,7 +2070,7 @@ fn report(e: &Inner, c: &Connection, id: &str) -> Result<Value> {
         .optional()?;
     let secs = send::speed().map(|s| n.add_bytes / s.max(1));
     Ok(json!({
-        "id": f.id, "name": f.name, "level": f.level, "claude": by_claude(c, &f.id)?, "phase": f.phase, "auto": f.auto, "already": n.already, "by": by, "add": n.add - n.queued, "queued": n.queued,
+        "id": f.id, "name": f.name, "level": f.level, "claude": by_claude(c, &f.id)?, "alone": index::alone(c, &f.id)?.whole(), "phase": f.phase, "auto": f.auto, "already": n.already, "by": by, "add": n.add - n.queued, "queued": n.queued,
         "add_bytes": n.add_bytes, "secs": secs.unwrap_or(n.add_bytes / 1_250_000), "measured": secs.is_some(), "held": n.held, "skipped": n.skipped,
         "changed": es.iter().filter(|x| x.changed && x.tick == Tick::Go).count(), "often": often,
         "unreadable": n.unreadable, "cloud": n.cloud, "checking": n.checking.saturating_sub(often.len() as u64), "subs": go, "held_list": held, "skipped_why": skipped, "unread_list": unread, "as_of": now(),
@@ -2098,6 +2170,12 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
     // per folder, in the same order: how many wait, whether they are few, how many are on their way
     let mut each: Vec<(u64, bool, u64)> = vec![];
     let claude: Vec<String> = index::get(c, "claude")?.unwrap_or_default();
+    let mut alone: Vec<String> = vec![];
+    for f in &folders {
+        if index::alone(c, &f.id)?.whole() {
+            alone.push(f.id.clone());
+        }
+    }
     let fs: Vec<Value> = folders
         .iter()
         .map(|f| {
@@ -2134,7 +2212,7 @@ fn status(e: &Inner, c: &Connection) -> Result<Value> {
             each.push((pending, few, x.queued));
             json!({
                 "few": few, "waiting_since": waiting_since,
-                "id": f.id, "name": f.name, "path": f.path, "level": f.level, "claude": claude.contains(&f.id), "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
+                "id": f.id, "name": f.name, "path": f.path, "level": f.level, "claude": claude.contains(&f.id) && !alone.contains(&f.id), "alone": alone.contains(&f.id), "auto": f.auto, "phase": f.phase, "kind": f.kind, "connected": f.connected,
                 "already": x.already, "gone": x.gone, "pending": pending, "held": x.held, "skipped": x.skipped, "unreadable": x.unreadable, "cloud": x.cloud, "checking": x.checking, "fresh": x.fresh + put,
                 "sending": (x.queued > 0).then(|| json!({"done": done, "total": batch})), "looking": look, "asked_personal": f.asked_personal,
             })

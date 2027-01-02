@@ -1,6 +1,7 @@
 //! What the client and the server must agree on: the protocol, the kinds of
 //! file, and the skip rules.
 
+pub mod alone;
 pub mod api;
 pub mod kinds;
 pub mod names;

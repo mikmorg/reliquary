@@ -11,6 +11,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
 use rand::RngCore;
+use reliquary_common::alone::Alone;
 use reliquary_common::api::*;
 use reliquary_common::{hash_bytes, human_size, invite_words, is_hash, is_safe_rel, items};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -558,6 +559,7 @@ async fn folder(State(app): State<App>, h: HeaderMap, UrlPath(id): UrlPath<Strin
     let mut c = app.db.lock().unwrap();
     let w = confirmed(&c, &h)?;
     let tx = c.transaction()?;
+    let before = alone(&tx, &id)?;
     match own_folder(&tx, &id, w.person)? {
         None => {
             tx.execute(
@@ -576,8 +578,24 @@ async fn folder(State(app): State<App>, h: HeaderMap, UrlPath(id): UrlPath<Strin
             }
         }
     }
+    // also for what came before they chose so
+    let wish = Alone::read(&f.settings["alone"]);
+    if wish != before {
+        let all: Vec<(i64, String, String)> =
+            tx.prepare("SELECT id,path,hash FROM sightings WHERE folder=?1")?.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        let mut up = tx.prepare("UPDATE sightings SET alone=?2 WHERE id=?1 AND alone<>?2")?;
+        for (i, path, hash) in all {
+            up.execute(params![i, wish.covers(&path, &hash)])?;
+        }
+    }
     tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What the owner of a folder wants looked over by the organiser alone.
+fn alone(c: &Connection, folder: &str) -> R<Alone> {
+    let v: Option<String> = c.query_row("SELECT json_extract(settings,'$.alone') FROM folders WHERE id=?1", [folder], |r| r.get(0)).optional()?.flatten();
+    Ok(v.and_then(|v| serde_json::from_str(&v).ok()).map(|v| Alone::read(&v)).unwrap_or_default())
 }
 
 async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings>) -> R<Json<SightingsAnswer>> {
@@ -589,6 +607,7 @@ async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let level = own_folder(&tx, &q.folder, w.person)?.ok_or_else(missing)?;
     let t = now();
+    let wish = alone(&tx, &q.folder)?;
     // a file that was only moved or renamed keeps what was decided about it
     let decided = "(SELECT shown FROM sightings WHERE hash=?5 AND person=?1 AND folder=?3 AND shown IS NOT NULL ORDER BY shown LIMIT 1)";
     let (mut safe, mut gone) = (vec![], vec![]);
@@ -599,9 +618,9 @@ async fn sightings(State(app): State<App>, h: HeaderMap, Json(q): Json<Sightings
             continue;
         };
         tx.execute(
-            &format!("INSERT INTO sightings(person,computer,folder,path,hash,size,mtime,seen_at,level,shown) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,{decided})
-             ON CONFLICT(computer,folder,path,hash) DO UPDATE SET removed=NULL, mtime=?7, seen_at=?8, level=?9"),
-            params![w.person, w.computer, q.folder, i.path, i.hash, size, i.mtime, t, level.as_str()],
+            &format!("INSERT INTO sightings(person,computer,folder,path,hash,size,mtime,seen_at,level,alone,shown) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,{decided})
+             ON CONFLICT(computer,folder,path,hash) DO UPDATE SET removed=NULL, mtime=?7, seen_at=?8, level=?9, alone=?10"),
+            params![w.person, w.computer, q.folder, i.path, i.hash, size, i.mtime, t, level.as_str(), wish.covers(&i.path, &i.hash)],
         )?;
         safe.push(i.hash);
     }

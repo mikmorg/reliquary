@@ -2355,6 +2355,77 @@ fn telling_names_are_asked_about_before_the_yes() {
     pc.folder(&docs, "the move to be noticed", |f| f["already"] == 1 && f["gone"] == 1 && f["pending"] == 0 && f["checking"] == 0);
 }
 
+/// A folder, a folder inside it or one file can be kept for the organiser's
+/// eyes, before or after it was sent, and no names of it are told.
+#[test]
+fn a_person_chooses_that_only_the_organiser_looks() {
+    let h = Home::new();
+    let mut pc = h.joined("Maria");
+    for p in ["Bath/1.jpg", "Trip/2.jpg", "Trip/3.jpg", "secret plan/4.jpg"] {
+        pc.write(&format!("Pictures/{p}"), p.as_bytes());
+    }
+    let id = pc.add("Pictures", "family");
+    let db = || reliquary_server::db::open(&h.data).unwrap();
+    let alone = || -> Vec<String> {
+        db().prepare("SELECT path FROM sightings WHERE alone=1 AND removed IS NULL ORDER BY path").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect()
+    };
+    let until = |want: &[&str]| {
+        for _ in 0..200 {
+            if alone() == want {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("{:?} instead of {want:?}", alone());
+    };
+    // before anything was sent
+    assert_eq!(pc.ok("alone", json!({"id": id, "dir": "Bath", "on": true})), "From now on only Mike looks over Bath, never Claude.");
+    pc.ok("alone", json!({"id": id, "dir": "secret plan", "on": true}));
+    pc.ok("hold", json!({"id": id, "sel": {"sub": "secret plan"}}));
+    assert_eq!(pc.ok("inside", json!({"id": id, "sub": "Bath"}))["alone"], "");
+    assert_eq!(pc.ok("inside", json!({"id": id, "sub": "Trip"}))["alone"], Value::Null);
+    let g = pc.ok("group", json!({"id": id, "sel": {"sub": "Bath"}}));
+    assert_eq!(g["items"][0]["alone"], "Bath");
+    pc.agree(&id);
+    until(&["Bath/1.jpg"]);
+    let told: String = db().query_row("SELECT settings FROM folders", [], |r| r.get(0)).unwrap();
+    assert!(!told.contains("secret") && !told.contains("Bath"), "{told}");
+    // afterwards, one that is safe already
+    let g = pc.ok("group", json!({"id": id, "sel": {"sub": "Trip"}}));
+    let two = g["items"].as_array().unwrap().iter().find(|x| x["name"] == "2.jpg").unwrap()["id"].clone();
+    pc.ok("alone", json!({"id": id, "file": two, "on": true}));
+    until(&["Bath/1.jpg", "Trip/2.jpg"]);
+    // what comes later
+    pc.write("Pictures/Bath/5.jpg", b"5");
+    pc.folder(&id, "a new one", |f| f["pending"] == 1);
+    pc.agree(&id);
+    until(&["Bath/1.jpg", "Bath/5.jpg", "Trip/2.jpg"]);
+    // all of it, and the app says so; the single choices are still there afterwards
+    review::redirect(&h.data, "Maria", "Pictures", true).unwrap();
+    pc.folder(&id, "Claude", |f| f["claude"] == true);
+    let said = pc.ok("alone", json!({"id": id, "dir": "", "on": true}));
+    assert!(said.as_str().unwrap().ends_with("What Claude has seen already cannot be taken back."), "{said}");
+    until(&["Bath/1.jpg", "Bath/5.jpg", "Trip/2.jpg", "Trip/3.jpg"]);
+    pc.folder(&id, "it to be said", |f| f["claude"] == false && f["alone"] == true);
+    pc.off();
+    pc.on();
+    assert_eq!(pc.ok("alone", json!({"id": id, "dir": "", "on": false})), "Claude may help to look over Pictures again.");
+    until(&["Bath/1.jpg", "Bath/5.jpg", "Trip/2.jpg"]);
+    pc.ok("alone", json!({"id": id, "file": two, "on": false}));
+    until(&["Bath/1.jpg", "Bath/5.jpg"]);
+    // a new computer carries the choice on
+    let new = h.pc("Maria new");
+    new.ok("join", json!({"link": h.invite("Maria", true)}));
+    new.wait("the wait", |s| s["state"] == "waiting");
+    admin::yes(&h.data, 1).unwrap();
+    new.wait("to be welcomed back", |s| s["returning"] == true);
+    new.ok("put_all_back", json!({}));
+    new.wait("the folder", |s| s["folders"].as_array().is_some_and(|f| f.len() == 1));
+    assert_eq!(new.ok("inside", json!({"id": id, "sub": "Bath"}))["alone"], "");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(alone()[0], "Bath/1.jpg");
+}
+
 #[test]
 fn a_person_is_told_when_claude_looks_at_their_pictures() {
     let h = Home::new();
